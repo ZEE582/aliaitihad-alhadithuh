@@ -2,6 +2,7 @@ import { useState } from "react";
 import { X, Layers, UserRound, Users, School, GraduationCap } from "lucide-react";
 
 import { strings as S } from "../../constants/strings";
+import { toLatinDigits } from "../../utils/dates";
 
 export default function SectionForm({
   initialData = null,
@@ -25,9 +26,10 @@ export default function SectionForm({
   });
 
   const handleChange = (field) => (e) => {
+    const value = field === "capacity" ? toLatinDigits(e.target.value) : e.target.value;
     setForm((prev) => ({
       ...prev,
-      [field]: e.target.value,
+      [field]: value,
     }));
   };
 
@@ -232,6 +234,8 @@ export default function SectionForm({
                 value={form.capacity}
                 onChange={handleChange("capacity")}
                 placeholder={S.sectionForm.capacityPlaceholder}
+                lang="en-GB"
+                dir="ltr"
                 className="w-full rounded-xl py-3 pr-10 pl-3 text-sm outline-none"
                 style={inputStyle}
               />

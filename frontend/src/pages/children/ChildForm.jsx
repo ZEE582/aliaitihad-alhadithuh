@@ -1,8 +1,9 @@
-import { useMemo, useState } from "react";
-import { X, AlertCircle, UserRound, CalendarDays, School, Users } from "lucide-react";
+import { useState } from "react";
+import { X, AlertCircle, UserRound, School, Users } from "lucide-react";
 import { strings as S } from "../../constants/strings";
 import { useClasses } from "../../context/ClassesContext";
 import { useParents } from "../../context/ParentsContext";
+import DatePicker from "../../components/DatePicker";
 
 // الحد القانوني لعمر القبول بالروضة: من 3 سنين و8 أشهر لغاية 5 سنين بالضبط
 const MIN_AGE_MONTHS = 3 * 12 + 8; // 44 شهر
@@ -28,7 +29,7 @@ function formatAge(months) {
 export default function ChildForm({ initialData = null, onClose, onSave }) {
   const isEdit = !!initialData;
 
-  const { classesList, sectionsList } = useClasses();
+  const { classesList } = useClasses();
   const { parentsList } = useParents();
 
   const [form, setForm] = useState({
@@ -41,36 +42,15 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
     classID: initialData?.classID ?? "",
     section_id: initialData?.section_id ?? "",
     guardianId: "",
+    nationalId: "",
+    relationType: "Father",
+    healthDeclaration: "Unknown",
   });
 
   const [ageError, setAgeError] = useState("");
 
-  const classSections = useMemo(
-    () =>
-      sectionsList.filter(
-        (section) => Number(section.classID) === Number(form.classID)
-      ),
-    [sectionsList, form.classID]
-  );
-
   const handleChange = (field) => (e) => {
     const value = e.target.value;
-
-    if (field === "classID") {
-      setForm((prev) => {
-        const validSection = sectionsList.some(
-          (section) =>
-            Number(section.classID) === Number(value) &&
-            Number(section.id) === Number(prev.section_id)
-        );
-        return {
-          ...prev,
-          classID: value,
-          section_id: validSection ? prev.section_id : "",
-        };
-      });
-      return;
-    }
 
     setForm((prev) => ({ ...prev, [field]: value }));
 
@@ -101,6 +81,7 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
     e.preventDefault();
 
     if (!form.F_name.trim() || !form.L_name.trim()) return;
+    if (!isEdit && (!form.guardianId || !form.classID || !form.nationalId)) return;
     if (!validateAge(form.birth_date)) return;
 
     onSave &&
@@ -114,6 +95,9 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
         classID: form.classID,
         section_id: form.section_id,
         guardianId: isEdit ? undefined : form.guardianId,
+        nationalId: isEdit ? undefined : form.nationalId,
+        relationType: form.relationType,
+        healthDeclaration: form.healthDeclaration,
       });
   };
 
@@ -152,6 +136,12 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {!isEdit && <div>
+              <label className={labelClass} style={{ color: "#2F3A36" }}>رقم هوية الطفل *</label>
+              <input required inputMode="numeric" pattern="[0-9٠-٩۰-۹]+" value={form.nationalId}
+                onChange={handleChange("nationalId")} className="w-full rounded-xl py-2.5 px-3 text-sm"
+                style={inputStyle} />
+            </div>}
             <div>
               <label className={labelClass} style={{ color: "#2F3A36" }}>
                 {S.childForm.fieldFirstNameLabel} *
@@ -230,20 +220,12 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
               <label className={labelClass} style={{ color: "#2F3A36" }}>
                 {S.childForm.fieldBirthDateLabel} *
               </label>
-              <div className="relative">
-                <CalendarDays size={16} className="absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" style={{ color: "#A8B0AB" }} />
-                <input
-                  type="date"
-                  value={form.birth_date}
-                  onChange={handleChange("birth_date")}
-                  className="w-full rounded-xl py-2.5 pr-10 pl-3 text-sm outline-none"
-                  style={{
-                    ...inputStyle,
-                    border: `1px solid ${ageError ? "#C25B4A" : "#E2DCCC"}`,
-                  }}
-                  required
-                />
-              </div>
+              <DatePicker
+                value={form.birth_date}
+                onChange={(value) => handleChange("birth_date")({ target: { value } })}
+                required
+                style={{ border: `1px solid ${ageError ? "#C25B4A" : "#E2DCCC"}` }}
+              />
               {currentMonths !== null && !ageError && (
                 <p className="text-xs mt-1.5" style={{ color: "#7A8580" }}>
                   {S.childForm.currentAgeHint(formatAge(currentMonths))}
@@ -270,7 +252,8 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
                   onChange={handleChange("classID")}
                   className="w-full rounded-xl py-2.5 pr-10 pl-3 text-sm outline-none"
                   style={inputStyle}
-                  required
+                  required={!isEdit}
+                  disabled={isEdit}
                 >
                   <option value="">{S.childForm.selectClassOption}</option>
                   {classesList.map((cls) => (
@@ -282,45 +265,16 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
               </div>
             </div>
 
-            <div>
-              <label className={labelClass} style={{ color: "#2F3A36" }}>
-                {S.childForm.fieldSectionLabel}
-              </label>
-              <select
-                value={form.section_id}
-                onChange={handleChange("section_id")}
-                className="w-full rounded-xl py-2.5 px-3 text-sm outline-none"
-                style={inputStyle}
-                disabled={!form.classID}
-              >
-                <option value="">{S.childForm.selectSectionOption}</option>
-                {classSections.map((section) => (
-                  <option key={section.id} value={section.id}>
-                    {section.name}
-                  </option>
-                ))}
-              </select>
-              {(() => {
-                const selected = classSections.find(
-                  (section) => Number(section.id) === Number(form.section_id)
-                );
-                return selected?.teacherName ? (
-                  <p className="text-xs mt-1.5" style={{ color: "#7A8580" }}>
-                    {S.childForm.sectionTeacherHint(selected.teacherName)}
-                  </p>
-                ) : null;
-              })()}
-            </div>
           </div>
 
-          {!isEdit && parentsList.length > 0 && (
+          {!isEdit && (
             <div>
               <label className={labelClass} style={{ color: "#2F3A36" }}>
-                {S.childForm.fieldGuardianLabel}
+                {S.childForm.fieldGuardianLabel} *
               </label>
               <div className="relative">
                 <Users size={16} className="absolute top-1/2 -translate-y-1/2 right-3 pointer-events-none" style={{ color: "#A8B0AB" }} />
-                <select
+                <select required
                   value={form.guardianId}
                   onChange={handleChange("guardianId")}
                   className="w-full rounded-xl py-2.5 pr-10 pl-3 text-sm outline-none"
@@ -336,6 +290,21 @@ export default function ChildForm({ initialData = null, onClose, onSave }) {
               </div>
             </div>
           )}
+          {!isEdit && <div className="grid grid-cols-2 gap-3">
+            <label className={labelClass}>صلة القرابة
+              <select value={form.relationType} onChange={handleChange("relationType")}
+                className="block w-full rounded-xl py-2.5 px-3 text-sm" style={inputStyle}>
+                <option value="Father">أب</option><option value="Mother">أم</option><option value="Grandparent">جد/جدة</option><option value="Other">ولي أمر</option>
+              </select>
+            </label>
+            <label className={labelClass}>الإقرار الصحي *
+              <select value={form.healthDeclaration} onChange={handleChange("healthDeclaration")}
+                className="block w-full rounded-xl py-2.5 px-3 text-sm" style={inputStyle}>
+                <option value="Unknown">غير معروف</option><option value="None">لا توجد حالات</option>
+                <option value="Provided">حالات صحية مذكورة</option>
+              </select>
+            </label>
+          </div>}
 
           <p className="text-[11px]" style={{ color: "#A8B0AB" }}>
             {S.childForm.legalAgeHint}

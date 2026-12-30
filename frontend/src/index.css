@@ -11,6 +11,16 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: #FDFBF7;
+  font-variant-numeric: lining-nums;
+  font-feature-settings: 'lnum';
+}
+
+input,
+select,
+textarea,
+button {
+  font-variant-numeric: lining-nums;
+  font-feature-settings: 'lnum';
 }
 
 @media print {
@@ -38,6 +48,16 @@ body {
 
   body {
     background-color: #FFFFFF !important;
+    font-variant-numeric: lining-nums;
+    font-feature-settings: 'lnum';
+  }
+
+  input,
+  select,
+  textarea,
+  button {
+    font-variant-numeric: lining-nums;
+    font-feature-settings: 'lnum';
   }
 
   .no-print {

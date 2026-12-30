@@ -1,4 +1,5 @@
 const express = require('express');
+const { Op } = require('sequelize');
 const { Class, Teacher, Section, Child } = require('../models');
 const { auth, authorize } = require('../middleware/auth');
 
@@ -110,6 +111,96 @@ router.delete('/:id', auth, authorize('admin'), async (req, res, next) => {
   } catch (error) {
     error.status = 500;
     error.publicMessage = 'Failed to delete class';
+    return next(error);
+  }
+});
+
+// GET /api/classes/:id/children - Children of a class grouped by section
+router.get('/:id/children', auth, async (req, res, next) => {
+  try {
+    const classID = req.params.id;
+    const role = req.user.roleType;
+
+    if (role === 'parent') {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    const classData = await Class.findByPk(classID, { attributes: ['classID'] });
+    if (!classData) {
+      return res.status(404).json({ message: 'Class not found' });
+    }
+
+    const where = { classID };
+    if (role === 'teacher') {
+      const teacher = await Teacher.findOne({ where: { userId: req.user.id }, attributes: ['PersonID'] });
+      if (!teacher) {
+        return res.status(403).json({ message: 'Not authorized' });
+      }
+      const ownSections = await Section.findAll({
+        where: { classID, assigned_teacher_id: teacher.PersonID },
+        attributes: ['section_id']
+      });
+      where.section_id = { [Op.in]: ownSections.map((s) => s.section_id) };
+    } else if (role !== 'admin' && role !== 'secretary') {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    const children = await Child.findAll({
+      where,
+      attributes: ['PersonID', 'F_name', 'S_name', 'Th_name', 'L_name', 'birth_date', 'section_id'],
+      include: [
+        {
+          model: Section,
+          as: 'section',
+          attributes: ['section_id', 'SectionName', 'Name_level']
+        }
+      ]
+    });
+
+    const toAge = (birthDate) => {
+      if (!birthDate) return null;
+      const birth = new Date(birthDate);
+      if (Number.isNaN(birth.getTime())) return null;
+      const now = new Date();
+      let age = now.getFullYear() - birth.getFullYear();
+      const monthDiff = now.getMonth() - birth.getMonth();
+      if (monthDiff < 0 || (monthDiff === 0 && now.getDate() < birth.getDate())) {
+        age -= 1;
+      }
+      return age >= 0 ? age : null;
+    };
+
+    const fullNameOf = (child) =>
+      [child.F_name, child.S_name, child.Th_name, child.L_name].filter(Boolean).join(' ').trim();
+
+    const groups = new Map();
+    for (const child of children) {
+      const sectionId = child.section_id == null ? null : child.section_id;
+      const sectionName = child.section ? child.section.SectionName : null;
+      const key = sectionId == null ? 'none' : String(sectionId);
+      if (!groups.has(key)) {
+        groups.set(key, { sectionId, sectionName, children: [] });
+      }
+      groups.get(key).children.push({
+        id: child.PersonID,
+        name: fullNameOf(child),
+        sectionId,
+        sectionName,
+        age: toAge(child.birth_date)
+      });
+    }
+
+    const result = Array.from(groups.values()).map((group) => ({
+      ...group,
+      children: group.children.sort((a, b) => a.name.localeCompare(b.name, 'ar'))
+    }));
+
+    result.sort((a, b) => String(a.sectionName || '').localeCompare(String(b.sectionName || ''), 'ar'));
+
+    res.json(result);
+  } catch (error) {
+    error.status = 500;
+    error.publicMessage = 'Failed to fetch class children';
     return next(error);
   }
 });

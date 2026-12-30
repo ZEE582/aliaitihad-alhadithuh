@@ -1,5 +1,6 @@
 const { Child, Person, ClassRoom, Section, Guardian, Child_Guardian, Teacher, Attendance, Report, Child_Health_Medicine, sequelize } = require('../models');
 const { Op } = require('sequelize');
+const { toLatinDigits } = require('../utils/digits');
 
 class ChildService {
   async getAllChildren(userRole, userId) {
@@ -95,13 +96,13 @@ class ChildService {
         Th_name: childData.Th_name || '',
         L_name: childData.L_name || childData.lastName || 'Family',
         gender: (childData.gender === 'Female') ? 'Female' : 'Male',
-        birth_date: childData.birth_date || childData.dateOfBirth || '2021-01-01',
+        birth_date: toLatinDigits(childData.birth_date || childData.dateOfBirth) || '2021-01-01',
         birthplace: childData.birthplace || '',
         address: childData.address || '',
         education_stage: childData.education_stage || 'Preparatory',
-        num_of_brothers: childData.num_of_brothers || 0,
+        num_of_brothers: toLatinDigits(childData.num_of_brothers) || 0,
         status_of_parents: childData.status_of_parents || 'Together',
-        child_order: childData.child_order || 1,
+        child_order: toLatinDigits(childData.child_order) || 1,
         classID: childData.classID || null,
         section_id: childData.section_id || null
       };

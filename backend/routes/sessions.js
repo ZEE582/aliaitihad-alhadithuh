@@ -1,5 +1,6 @@
 const express = require('express');
 const { Op } = require('sequelize');
+const { toLatinDigits } = require('../utils/digits');
 const {
   classSession,
   Subject,
@@ -12,8 +13,26 @@ const {
   Child_Guardian
 } = require('../models');
 const { auth, authorize } = require('../middleware/auth');
+const workHoursService = require('../services/WorkHoursService');
+const notificationService = require('../services/NotificationService');
 
 const router = express.Router();
+
+async function notifySessionTeacher(personId, isUpdate) {
+  if (!personId) return;
+  try {
+    const teacher = await Teacher.findByPk(personId, { attributes: ['userId'] });
+    if (!teacher || !teacher.userId) return;
+    await notificationService.create(teacher.userId, {
+      type: isUpdate ? 'session_updated' : 'session_added',
+      title: isUpdate ? 'تم تعديل الحصة' : 'حصة جديدة',
+      body: isUpdate ? 'تم تعديل حصة في جدولك' : 'تمت إضافة حصة إلى جدولك',
+      link: 'schedule'
+    });
+  } catch (error) {
+    return;
+  }
+}
 
 const SESSION_INCLUDE = [
   {
@@ -92,7 +111,7 @@ router.get('/', auth, async (req, res) => {
     const where = {};
     if (req.query.subjectId) where.SubjectID = req.query.subjectId;
     if (req.query.day) where.day = req.query.day;
-    if (req.query.date) where.Date = req.query.date;
+    if (req.query.date) where.Date = toLatinDigits(req.query.date);
 
     const scope = await getSessionScope(req.user);
     if (scope === null) {
@@ -154,6 +173,9 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 async function validateSessionBody(body) {
+  if (body.Date !== undefined && body.Date !== null) body.Date = toLatinDigits(body.Date);
+  if (body.Period !== undefined && body.Period !== null) body.Period = toLatinDigits(body.Period);
+  if (body.Duration !== undefined && body.Duration !== null) body.Duration = toLatinDigits(body.Duration);
   if (body.SubjectID === undefined || body.SubjectID === null) {
     return { ok: false, status: 400, message: 'SubjectID is required' };
   }
@@ -186,12 +208,69 @@ async function validateSessionBody(body) {
   return { ok: true };
 }
 
+async function validateSchedule({ Date, Period, Duration, section_id, teacher_PersonID, excludeSessionId }) {
+  const parsed = workHoursService.parsePeriod(Period);
+  if (!parsed) {
+    return { ok: false, status: 400, code: 'invalid_period', message: 'Period must be in HH:MM - HH:MM format' };
+  }
+
+  const duration = Number(Duration);
+  if (!Number.isInteger(duration) || !workHoursService.SUPPORTED_DURATIONS.includes(duration)) {
+    return { ok: false, status: 400, code: 'invalid_duration', message: 'Duration must be one of 30, 45, 60 or 90 minutes' };
+  }
+
+  if (parsed.end - parsed.start !== duration) {
+    return { ok: false, status: 400, code: 'duration_period_mismatch', message: 'Period length must match the selected duration' };
+  }
+
+  const hours = await workHoursService.getWorkHours();
+  const whStart = workHoursService.toMinutes(hours.start);
+  const whEnd = workHoursService.toMinutes(hours.end);
+  if (parsed.start < whStart || parsed.end > whEnd) {
+    return { ok: false, status: 400, code: 'outside_work_hours', message: 'Session must be inside the kindergarten work hours' };
+  }
+
+  const where = { Date };
+  if (excludeSessionId) where.SessionID = { [Op.ne]: excludeSessionId };
+  const or = [{ section_id }];
+  if (teacher_PersonID !== undefined && teacher_PersonID !== null) {
+    or.push({ teacher_PersonID });
+  }
+  where[Op.or] = or;
+
+  const existing = await classSession.findAll({
+    where,
+    attributes: ['SessionID', 'Period']
+  });
+  for (const other of existing) {
+    const otherParsed = workHoursService.parsePeriod(other.Period);
+    if (!otherParsed) continue;
+    if (parsed.start < otherParsed.end && parsed.end > otherParsed.start) {
+      return { ok: false, status: 409, code: 'session_conflict', message: 'Session overlaps another session for this section or teacher' };
+    }
+  }
+
+  return { ok: true };
+}
+
 // Create new session (admin only)
 router.post('/', auth, authorize('admin'), async (req, res) => {
   try {
     const validation = await validateSessionBody(req.body);
     if (!validation.ok) {
       return res.status(validation.status).json({ message: validation.message });
+    }
+
+    const schedule = await validateSchedule({
+      Date: req.body.Date,
+      Period: req.body.Period,
+      Duration: req.body.Duration,
+      section_id: req.body.section_id,
+      teacher_PersonID: req.body.teacher_PersonID,
+      excludeSessionId: null
+    });
+    if (!schedule.ok) {
+      return res.status(schedule.status).json({ message: schedule.message, code: schedule.code });
     }
 
     const session = await classSession.create({
@@ -211,6 +290,8 @@ router.post('/', auth, authorize('admin'), async (req, res) => {
       include: SESSION_INCLUDE
     });
 
+    await notifySessionTeacher(session.teacher_PersonID, false);
+
     res.status(201).json(newSession);
   } catch (error) {
     res.status(500).json({ message: 'Server error' });
@@ -226,11 +307,11 @@ router.put('/:id', auth, authorize('admin'), async (req, res) => {
     }
 
     const payload = {};
-    if (req.body.Date !== undefined) payload.Date = req.body.Date;
+    if (req.body.Date !== undefined) payload.Date = toLatinDigits(req.body.Date);
     if (req.body.day !== undefined) payload.day = req.body.day;
-    if (req.body.Period !== undefined) payload.Period = req.body.Period;
+    if (req.body.Period !== undefined) payload.Period = toLatinDigits(req.body.Period);
     if (req.body.Study_class_number !== undefined) payload.Study_class_number = req.body.Study_class_number;
-    if (req.body.Duration !== undefined) payload.Duration = req.body.Duration;
+    if (req.body.Duration !== undefined) payload.Duration = toLatinDigits(req.body.Duration);
     if (req.body.Notes !== undefined) payload.Notes = req.body.Notes;
     if (req.body.SubjectID !== undefined) {
       const subject = await Subject.findByPk(req.body.SubjectID);
@@ -259,11 +340,29 @@ router.put('/:id', auth, authorize('admin'), async (req, res) => {
       payload.teacher_PersonID = req.body.teacher_PersonID;
     }
 
+    const schedule = await validateSchedule({
+      Date: payload.Date !== undefined ? payload.Date : session.Date,
+      Period: payload.Period !== undefined ? payload.Period : session.Period,
+      Duration: payload.Duration !== undefined ? payload.Duration : session.Duration,
+      section_id: payload.section_id !== undefined ? payload.section_id : session.section_id,
+      teacher_PersonID:
+        payload.teacher_PersonID !== undefined ? payload.teacher_PersonID : session.teacher_PersonID,
+      excludeSessionId: session.SessionID
+    });
+    if (!schedule.ok) {
+      return res.status(schedule.status).json({ message: schedule.message, code: schedule.code });
+    }
+
     await session.update(payload);
 
     const updatedSession = await classSession.findByPk(req.params.id, {
       include: SESSION_INCLUDE
     });
+
+    await notifySessionTeacher(
+      payload.teacher_PersonID !== undefined ? payload.teacher_PersonID : session.teacher_PersonID,
+      true
+    );
 
     res.json(updatedSession);
   } catch (error) {

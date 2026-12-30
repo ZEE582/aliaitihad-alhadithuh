@@ -1,176 +1,58 @@
-# Aliaitihad Kindergarten Backend Server
+# KMS rebuild backend
 
-Backend API for Aliaitihad Kindergarten Management System.
+`npm start` and `npm run dev` start **`rebuild/server.js`**, not the legacy application. The legacy server remains available only through `npm run start:legacy`. Runtime requires Oracle MySQL 8 and database `kms`; SQLite is restricted to isolated automated tests. The rebuild uses opaque revocable session tokens and bcrypt, not JWT.
 
-## Features
+## Setup
 
-- User Authentication (Admin, Teacher, Parent)
-- Children Management
-- Parents Management
-- Teachers Management
-- Classes Management
-- Subjects Management
-- Sessions Management
-- Attendance Tracking
-- Notes System
-- Messaging System
-- Reports Generation
+Install Oracle MySQL Server 8.0.16+ (here: 8.4.9), and create a **new empty** database `kms`. Do not import data from a legacy or demo database. `schema.sql` is the complete MySQL 8 creation script (database, 33 tables, FK/UNIQUE/CHECK/PK constraints and migration marker); run it **only on a new server without `kms`**. Alternatively create the empty database and run `npm run db:rebuild` for the same schema. Never run both initialization methods on different schema versions. `db:rebuild` refuses a non-empty unversioned database and does not force-sync or delete data.
 
-## Tech Stack
+Create an application user with `SELECT,INSERT,UPDATE,DELETE,CREATE,ALTER,INDEX,REFERENCES` on `kms.*`; restrict its host and use a strong unique password. Copy `backend/.env.example` to ignored `backend/.env`, set the actual host, port, user, password, and browser origin. Never commit this file or paste credentials into frontend configuration. For connections over a network, enable TLS with a trusted CA. Startup checks that the server is Oracle MySQL 8, not MariaDB.
 
-- Node.js
-- Express.js
-- MySQL (Sequelize ORM)
-- JWT Authentication
-- BCrypt for password hashing
-
-## Installation
-
-1. Install dependencies:
-
-```bash
+```powershell
+cd backend
+Copy-Item .env.example .env
+# Edit .env with your own MySQL 8 connection and CORS origin before continuing.
 npm install
-```
-
-2. Configure environment variables in `.env`:
-
-```
-PORT=5000
-DB_HOST=localhost
-DB_USER=root
-DB_PASSWORD=
-DB_NAME=aliaitihad_kindergarten
-JWT_SECRET=your_jwt_secret_key_change_this_in_production
-NODE_ENV=development
-```
-
-3. Make sure MySQL is running on your machine and create the database:
-
-```sql
-CREATE DATABASE aliaitihad_kindergarten;
-```
-
-## Running the Server
-
-Development mode (with auto-reload):
-
-```bash
-npm run dev
-```
-
-Production mode:
-
-```bash
+npm run db:rebuild
 npm start
 ```
 
-The server will run on port 5000 by default.
+To create the first **real** administrator once, set `KMS_ADMIN_NATIONAL_ID`, `KMS_ADMIN_FIRST_NAME`, `KMS_ADMIN_LAST_NAME`, `KMS_ADMIN_EMAIL`, and a strong `KMS_BOOTSTRAP_PASSWORD` in ignored `backend/.env`, then run `npm run db:bootstrap`. Do not commit secrets or use a shared sample password. The first session requires a password change. Bootstrap refuses a database with an existing user.
 
-## API Endpoints
-
-### Authentication
-
-- `POST /api/auth/register` - Register new user
-- `POST /api/auth/login` - Login user
-- `GET /api/auth/me` - Get current user
-
-### Users
-
-- `GET /api/users` - Get all users (admin only)
-- `GET /api/users/:id` - Get user by ID
-- `PUT /api/users/:id` - Update user
-- `DELETE /api/users/:id` - Delete user (admin only)
-
-### Children
-
-- `GET /api/children` - Get all children
-- `GET /api/children/:id` - Get child by ID
-- `POST /api/children` - Create new child (admin/teacher)
-- `PUT /api/children/:id` - Update child
-- `DELETE /api/children/:id` - Delete child (admin only)
-
-### Parents
-
-- `GET /api/parents` - Get all parents (admin/teacher)
-- `GET /api/parents/:id` - Get parent by ID
-- `POST /api/parents` - Create parent profile (admin)
-- `PUT /api/parents/:id` - Update parent
-
-### Teachers
-
-- `GET /api/teachers` - Get all teachers
-- `GET /api/teachers/:id` - Get teacher by ID
-- `POST /api/teachers` - Create teacher profile (admin)
-- `PUT /api/teachers/:id` - Update teacher
-- `DELETE /api/teachers/:id` - Delete teacher (admin only)
-
-### Classes
-
-- `GET /api/classes` - Get all classes
-- `GET /api/classes/:id` - Get class by ID
-- `POST /api/classes` - Create new class (admin)
-- `PUT /api/classes/:id` - Update class (admin)
-- `DELETE /api/classes/:id` - Delete class (admin only)
-
-### Subjects
-
-- `GET /api/subjects` - Get all subjects
-- `GET /api/subjects/:id` - Get subject by ID
-- `POST /api/subjects` - Create new subject (admin/teacher)
-- `PUT /api/subjects/:id` - Update subject (admin/teacher)
-- `DELETE /api/subjects/:id` - Delete subject (admin only)
-
-### Sessions
-
-- `GET /api/sessions` - Get all sessions
-- `GET /api/sessions/:id` - Get session by ID
-- `POST /api/sessions` - Create new session (admin/teacher)
-- `PUT /api/sessions/:id` - Update session (admin/teacher)
-- `DELETE /api/sessions/:id` - Delete session (admin only)
-
-### Attendance
-
-- `GET /api/attendance` - Get all attendance records
-- `GET /api/attendance/:id` - Get attendance by ID
-- `POST /api/attendance` - Create attendance record (admin/teacher)
-- `PUT /api/attendance/:id` - Update attendance (admin/teacher)
-- `DELETE /api/attendance/:id` - Delete attendance (admin only)
-
-### Notes
-
-- `GET /api/notes` - Get all notes
-- `GET /api/notes/:id` - Get note by ID
-- `POST /api/notes` - Create new note
-- `PUT /api/notes/:id` - Update note
-- `DELETE /api/notes/:id` - Delete note
-
-### Messages
-
-- `GET /api/messages` - Get all messages for user
-- `GET /api/messages/sent` - Get sent messages
-- `GET /api/messages/inbox` - Get received messages
-- `GET /api/messages/:id` - Get message by ID
-- `POST /api/messages` - Create new message
-- `PUT /api/messages/:id/read` - Mark message as read
-- `DELETE /api/messages/:id` - Delete message
-
-### Reports
-
-- `GET /api/reports` - Get all reports
-- `GET /api/reports/:id` - Get report by ID
-- `POST /api/reports` - Create new report (admin/teacher)
-- `DELETE /api/reports/:id` - Delete report (admin only)
-
-## Authentication
-
-Most endpoints require authentication. Include the JWT token in the Authorization header:
-
-```
-Authorization: Bearer <your_token>
+```powershell
+npm run db:schema
+cd ../frontend
+Copy-Item .env.example .env
+# Edit REACT_APP_API_URL if your API uses a different host or port.
+npm install
+npm start
 ```
 
-## Role-Based Access Control
+Default API base: `http://localhost:26043/api`; health: `GET /api/health`. Browser frontend default: `http://localhost:3000`. Set `CORS_ORIGINS` to the explicit allowed origins as needed. `REACT_APP_API_URL` is baked into the frontend build; rebuild it when changing the API URL.
 
-- **Admin**: Full access to all endpoints
-- **Teacher**: Access to children, classes, subjects, sessions, attendance, notes, and reports
-- **Parent**: Read access to their children's data, messages, and reports
+On the current Windows account, MySQL 8.4.9 binaries and data reside under `%LOCALAPPDATA%\KMS\`, with a localhost-only listener at port **33310** and per-user sign-in startup entry `KMS-MySQL8.cmd` in the Startup folder. This is **not** a Windows service: the user must sign in after a reboot. Installing a pre-login service requires Administrator elevation. Back up `%LOCALAPPDATA%\KMS\mysql-data` with a MySQL-aware procedure; never delete or replace it to reinitialize.
+
+## MySQL test isolation
+
+The acceptance suite can run entirely on Oracle MySQL 8. Supply `KMS_TEST_ENGINE=mysql`, `KMS_MYSQL_TEST_HOST`, `KMS_MYSQL_TEST_PORT`, `KMS_MYSQL_TEST_USER`, and `KMS_MYSQL_TEST_PASSWORD`, then run `npm run test:rebuild`. Each test creates and deletes only its own random `kms_rebuild_test_*` database. The test account must have CREATE/DROP DATABASE permissions on a **separate test instance**, never point tests at the live `kms` instance. `npm run test:mysql` runs the focused MySQL constraint/transaction suite. Without `KMS_TEST_ENGINE=mysql`, the legacy automated test harness uses temporary SQLite files, never the operating database.
+
+## Rebuild API (abridged)
+
+Unless noted, endpoints require `Authorization: Bearer <opaque-token>` and may return `{code,message}` errors. Rights and row/field scope are enforced server-side; consult `docs/rebuild/reference/KMS-Rebuild-Spec.md` §4.
+
+- Public: `POST /auth/login` `{username,password}`; `POST /registration-requests` `{child,guardian,requestedLevel,additionalChildren?}` returns `requestId` and a private `trackingToken`; `POST /registration-requests/:id/track` `{trackingToken}`. Public registration is rate-limited.
+- Session/profile: `GET /auth/me`, `POST /auth/password` `{currentPassword,newPassword}`, `POST /auth/role` `{role}`, `POST /auth/logout`, `PUT /users/:id` self profile. Temporary password gates all endpoints except password change, logout and `/auth/me`.
+- Admin accounts: `GET/POST /users`, `PUT /users/:id/roles` `{roles}`, `PUT /users/:id/status` `{status}`, `POST /users/:id/reset-password`. No historical account deletion.
+- Office registration: `GET /registration-requests`, `PUT /registration-requests/:id` `{status:"Approved"|"Rejected",identityVerified,rejectionReason?,classId?,additionalClassIds?}`. Each additional child requires a class before approval.
+- Children/guardians: `GET/POST /children`, `GET/PUT /children/:id`, `PUT /children/:id/status`, `GET/PUT /children/:id/health`, `POST /children/:id/enrollment`; `GET/POST /parents`, `POST /parents/:id/children`, `DELETE /parents/:guardianId/children/:childId` (unlink only).
+- School: `GET /academic-years`, `GET /academic-terms`, `GET /calendar/:yearId`, `GET/POST/PUT /classes`, `POST /classes/:id/homeroom`, `GET /classes/:id/children`, `GET /teacher-options`, `GET /subjects`, `POST /subjects`, `PUT /subjects/status`, `GET/POST/PUT /sessions`, `PUT /sessions/:id/status`. Year/term/calendar mutations are office-only.
+- Attendance: `GET/POST /attendance`, `GET /attendance/range?from=YYYY-MM-DD&to=YYYY-MM-DD`, `GET /attendance/absence-days?childId=...`, `GET/POST /teacher-attendance` (secretary denied).
+- Private communication: `GET/POST /messages`, `GET /messages/:id`, `GET/POST /notes`, `GET /notes/:id`, `GET /contacts`, `GET/POST /attachments` and `GET /attachments/:id` (authenticated download). Upload `multipart/form-data` with `file` plus `messageId` **or** `childId` and `attendanceDate`; PNG/JPEG/WebP/PDF only, magic bytes checked.
+- Dashboard/reporting: `GET /dashboard/stats`, `GET /dashboard/activity`, `GET /reports`, `GET/PUT /settings` (write admin-only), `GET /audit` (office scope), `GET /notifications`, `PUT /notifications/:id/read`.
+
+- `PUT /parents/:id` (office-only): updates allowed guardian contact/work/name fields while rejecting protected identity/account fields (`nationalId`, `email`, `roles`, `status`, `personId`).
+- Complete API contracts and frontend route matrix: [docs/rebuild/API-CONTRACTS.md](../docs/rebuild/API-CONTRACTS.md) (`ISSUE-041`).
+
+No automatic backups are provided; see `docs/rebuild/NFR-04.md`. Current delivery and outstanding UI work: `docs/rebuild/FINAL-REPORT-AR.md`.
+
+**Work in progress:** Before continuing acceptance, read `docs/rebuild/WIP-HANDOFF-2026-12-31.md`. Do not run the MySQL acceptance suite against the operating `kms` instance; it requires a separate test server. Do not import the example's placeholder credentials into a real deployment.

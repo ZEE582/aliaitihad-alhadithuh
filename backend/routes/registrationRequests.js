@@ -2,13 +2,45 @@ const express = require('express');
 const { Op } = require('sequelize');
 const { RegistrationRequest, Child, Child_Guardian, User, Guardian, RelationType, Person, sequelize } = require('../models');
 const { generateTempPassword } = require('../utils/passwordGenerator');
+const { toLatinDigits } = require('../utils/digits');
 const passwordService = require('../services/PasswordService');
+const notificationService = require('../services/NotificationService');
 const { auth, authorize } = require('../middleware/auth');
 
 const router = express.Router();
 
+async function getAdminSecretaryIds() {
+  try {
+    const users = await User.findAll({
+      where: { roleType: { [Op.in]: ['admin', 'secretary'] } },
+      attributes: ['id']
+    });
+    return users.map((u) => u.id);
+  } catch (error) {
+    return [];
+  }
+}
+
+async function resolveParentUserId(record) {
+  try {
+    const nationalId = record.fatherNationalId ? String(record.fatherNationalId).trim() : '';
+    if (nationalId) {
+      const user = await User.findOne({ where: { username: `${nationalId}@kg.alittihad` }, attributes: ['id'] });
+      if (user) return user.id;
+    }
+    const phones = [record.fatherPhone, record.motherPhone].filter(Boolean);
+    if (phones.length) {
+      const guardian = await Guardian.findOne({ where: { G_phone: { [Op.in]: phones } }, attributes: ['userId'] });
+      if (guardian && guardian.userId) return guardian.userId;
+    }
+    return null;
+  } catch (error) {
+    return null;
+  }
+}
+
 const DATA_WHITELIST = [
-  'gender', 'birthDate', 'birthPlace', 'enrollDate', 'address', 'homePhone',
+  'gender', 'birthDate', 'birthPlace', 'address', 'homePhone',
   'siblingsCount', 'childOrder', 'fatherJob', 'fatherWorkplace', 'motherJob',
   'motherWorkplace', 'parentsStatus', 'travelingParent', 'deceasedParent',
   'parentsRelation', 'healthConditions', 'otherCondition', 'hadSurgery',
@@ -33,6 +65,21 @@ function validateArray(arr, maxItems = 20, itemMaxLen = 100) {
   return arr.every(item => typeof item === 'string' && item.length <= itemMaxLen);
 }
 
+function normalizeTwins(twins) {
+  if (!Array.isArray(twins) || !twins.length) return null;
+  const out = [];
+  for (const raw of twins) {
+    if (typeof raw === 'string') {
+      const name = raw.trim();
+      if (name) out.push(name);
+    } else if (raw && typeof raw === 'object') {
+      const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+      if (name) out.push(name);
+    }
+  }
+  return out.length ? out : null;
+}
+
 // 1. POST / (Public)
 router.post('/', async (req, res) => {
   try {
@@ -51,9 +98,24 @@ router.post('/', async (req, res) => {
       }
     }
 
-    if (twins !== undefined && twins !== null && !validateArray(twins, 10, 100)) {
+    if (twins !== undefined && twins !== null && !Array.isArray(twins)) {
       return res.status(400).json({ message: 'Invalid value for twins' });
     }
+    if (Array.isArray(twins) && twins.length > 10) {
+      return res.status(400).json({ message: 'Invalid value for twins' });
+    }
+    for (const raw of twins || []) {
+      if (typeof raw === 'string') {
+        if (raw.length > 100) {
+          return res.status(400).json({ message: 'Invalid value for twins' });
+        }
+      } else if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return res.status(400).json({ message: 'Invalid value for twins' });
+      } else if (typeof raw.name !== 'string' || raw.name.length > 100) {
+        return res.status(400).json({ message: 'Invalid value for twins' });
+      }
+    }
+    const twinsNormalized = normalizeTwins(twins);
 
     // Extract & validate data whitelist payload
     const dataPayload = {};
@@ -67,6 +129,8 @@ router.post('/', async (req, res) => {
         } else {
           if (typeof val === 'number') {
             val = String(val);
+          } else if (typeof val === 'string') {
+            val = toLatinDigits(val);
           }
           if (!validateString(val, 500)) {
             return res.status(400).json({ message: `Invalid text payload for ${key}` });
@@ -80,15 +144,23 @@ router.post('/', async (req, res) => {
     const created = await RegistrationRequest.create({
       childName: childName.trim(),
       fatherName: fatherName ? fatherName.trim() : null,
-      fatherNationalId: fatherNationalId ? String(fatherNationalId).trim() : null,
+      fatherNationalId: fatherNationalId ? toLatinDigits(String(fatherNationalId).trim()) : null,
       fatherEmail: fatherEmail ? String(fatherEmail).trim() : null,
-      twins: Array.isArray(twins) ? twins.map(t => String(t).trim()) : null,
+      twins: twinsNormalized,
       motherName: motherName ? motherName.trim() : null,
-      fatherPhone: fatherPhone ? fatherPhone.trim() : null,
-      motherPhone: motherPhone ? motherPhone.trim() : null,
+      fatherPhone: fatherPhone ? toLatinDigits(fatherPhone.trim()) : null,
+      motherPhone: motherPhone ? toLatinDigits(motherPhone.trim()) : null,
       emergencyContact: emergencyContact ? emergencyContact.trim() : null,
       status: 'pending',
       data: dataPayload
+    });
+
+    const adminIds = await getAdminSecretaryIds();
+    await notificationService.create(adminIds, {
+      type: 'registration_request',
+      title: 'طلب تسجيل جديد',
+      body: `طلب تسجيل جديد للطفل ${created.childName}`,
+      link: 'registration-requests'
     });
 
     return res.status(201).json({
@@ -110,9 +182,37 @@ router.get('/', auth, authorize('admin', 'secretary'), async (req, res) => {
     const response = records.map(record => {
       const plain = record.get({ plain: true });
       const { data, createdAt, ...rest } = plain;
+      let parsedData = {};
+      if (data && typeof data === 'string') {
+        try {
+          parsedData = JSON.parse(data);
+        } catch (e) {
+          parsedData = {};
+        }
+      } else if (data && typeof data === 'object') {
+        parsedData = data;
+      }
+      let parsedTwins = rest.twins;
+      if (typeof parsedTwins === 'string') {
+        try {
+          parsedTwins = JSON.parse(parsedTwins);
+        } catch (e) {
+          parsedTwins = null;
+        }
+      }
+      if (Array.isArray(parsedTwins)) {
+        parsedTwins = parsedTwins.map((twin) => {
+          if (twin && typeof twin === 'object' && !Array.isArray(twin)) {
+            return typeof twin.name === 'string' ? twin.name : '';
+          }
+          return twin;
+        }).filter((twin) => twin !== '' && twin !== null && twin !== undefined);
+      }
+      delete parsedData.enrollDate;
       return {
         ...rest,
-        ...(data || {}),
+        twins: parsedTwins,
+        ...parsedData,
         submittedAt: createdAt
       };
     });
@@ -308,6 +408,15 @@ router.put('/:id', auth, authorize('admin', 'secretary'), async (req, res) => {
 
     if (status !== 'approved') {
       await record.update({ status });
+      const parentUserId = await resolveParentUserId(record);
+      if (parentUserId) {
+        await notificationService.create(parentUserId, {
+          type: status === 'rejected' ? 'registration_rejected' : 'registration_approved',
+          title: status === 'rejected' ? 'تم رفض طلب التسجيل' : 'تمت الموافقة على طلب التسجيل',
+          body: `طلب تسجيل الطفل ${record.childName}`,
+          link: 'registration-requests'
+        });
+      }
       return res.json({ id: record.id, status: record.status });
     }
 
@@ -325,6 +434,16 @@ router.put('/:id', auth, authorize('admin', 'secretary'), async (req, res) => {
     }
 
     const { username, tempPassword } = await approveRegistration(record, childId || null, twinNames || []);
+
+    const approvedParent = await User.findOne({ where: { username }, attributes: ['id'] });
+    if (approvedParent) {
+      await notificationService.create(approvedParent.id, {
+        type: 'registration_approved',
+        title: 'تمت الموافقة على طلب التسجيل',
+        body: `طلب تسجيل الطفل ${record.childName}`,
+        link: 'registration-requests'
+      });
+    }
 
     return res.json({ id: record.id, status: record.status, username, tempPassword });
   } catch (err) {

@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import {
   GraduationCap,
   Phone,
@@ -10,11 +11,12 @@ import {
 } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
+import HealthRecordModal from "../../components/HealthRecordModal";
 import { useChildren } from "../../context/ChildrenContext";
-import { useTeachers } from "../../context/TeachersContext";
 import { useUser } from "../../context/UserContext";
 import { useAttendance } from "../../context/AttendanceContext";
 import { strings as S } from "../../constants/strings";
+import { formatDate, formatMonthRange } from "../../utils/dates";
 
 function getInitials(name = "") {
   return name
@@ -31,10 +33,29 @@ export default function MyChildPage({
 }) {
   const { user } = useUser();
   const { childrenList } = useChildren();
-  const { teachersList } = useTeachers();
-  const { getAbsenceCount } = useAttendance();
+  const { getAbsenceCount, fetchAbsenceDays } = useAttendance();
 
   const myChildren = childrenList;
+  const absenceRange = useMemo(() => formatMonthRange(), []);
+  const [absenceDaysByChild, setAbsenceDaysByChild] = useState({});
+  const [healthChild, setHealthChild] = useState(null);
+  const childrenKey = myChildren.map((child) => child.id).join(",");
+
+  useEffect(() => {
+    let active = true;
+    const ids = childrenKey ? childrenKey.split(",") : [];
+    if (ids.length === 0) return;
+    Promise.all(
+      ids.map((id) =>
+        fetchAbsenceDays(id, absenceRange.from, absenceRange.to).then((days) => [id, days])
+      )
+    ).then((pairs) => {
+      if (active) setAbsenceDaysByChild(Object.fromEntries(pairs));
+    });
+    return () => {
+      active = false;
+    };
+  }, [childrenKey, absenceRange.from, absenceRange.to, fetchAbsenceDays]);
 
   if (myChildren.length === 0) {
     return (
@@ -128,7 +149,7 @@ export default function MyChildPage({
         }`}
       >
         {myChildren.map((child) => {
-          const teacher = teachersList[0];
+          const teacher = child.teacherName ? { name: child.teacherName } : null;
 
           const absenceCount =
             getAbsenceCount(child.id);
@@ -276,6 +297,87 @@ export default function MyChildPage({
               </div>
 
               {/* =====================
+                  أيام الغياب (المصدر المعتمد)
+              ===================== */}
+
+              <div className="px-5 pb-5">
+                <div
+                  className="rounded-2xl p-4"
+                  style={{
+                    backgroundColor: "#FFF9F7",
+                    border: "1px solid #F3E4E0",
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-3 mb-3">
+                    <p
+                      className="text-xs font-semibold"
+                      style={{ color: "#2F3A36" }}
+                    >
+                      {S.myChild.absenceDaysTitle}
+                    </p>
+
+                    <span
+                      className="text-[11px] font-bold px-2.5 py-1 rounded-full"
+                      style={{
+                        backgroundColor: "#C25B4A18",
+                        color: "#C25B4A",
+                      }}
+                    >
+                      {S.myChild.absencesValue(
+                        (absenceDaysByChild[child.id] || []).length
+                      )}
+                    </span>
+                  </div>
+
+                  {(absenceDaysByChild[child.id] || []).length === 0 && (
+                    <p
+                      className="text-xs text-center py-2"
+                      style={{ color: "#A8B0AB" }}
+                    >
+                      {S.myChild.absenceDaysEmpty}
+                    </p>
+                  )}
+
+                  <div className="space-y-1.5">
+                    {(absenceDaysByChild[child.id] || []).map((day) => (
+                      <div
+                        key={`${day.childId}-${day.date}`}
+                        className="flex items-center justify-between rounded-xl px-3 py-2"
+                        style={{
+                          backgroundColor: "#FFFFFF",
+                          border: "1px solid #F3E4E0",
+                        }}
+                      >
+                        <span
+                          className="text-xs font-medium"
+                          style={{ color: "#4A5551" }}
+                        >
+                          {formatDate(day.date)}
+                        </span>
+
+                        <span
+                          className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                          style={{
+                            backgroundColor: "#FBECEA",
+                            color: "#C25B4A",
+                          }}
+                        >
+                          {day.excuse || S.attendance.latestStatusUnexcused}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  <p
+                    className="text-[10px] mt-3"
+                    style={{ color: "#A8B0AB" }}
+                  >
+                    {S.myChild.absenceDaysSource}
+                  </p>
+                </div>
+              </div>
+
+              {/* =====================
                   معلومات المعلمة
               ===================== */}
 
@@ -321,8 +423,7 @@ export default function MyChildPage({
                             color: "#2F3A36",
                           }}
                         >
-                          {teacher?.person?.Name ||
-                            [teacher?.F_name, teacher?.L_name].filter(Boolean).join(" ") ||
+                          {teacher?.name ||
                             S.myChild.teacherFallback}
                         </p>
 
@@ -422,6 +523,16 @@ export default function MyChildPage({
                 </div>
 
                 <button
+                  type="button"
+                  onClick={() => setHealthChild(child)}
+                  className="w-full flex items-center justify-center gap-2 mt-2 rounded-xl py-2.5 text-xs font-semibold"
+                  style={{ backgroundColor: "#FBEAE7", color: "#C25B4A", border: "1px solid #F3E2DE" }}
+                >
+                  <Heart size={14} />
+                  عرض الملف الصحي
+                </button>
+
+                <button
                   onClick={() =>
                     onOpenChild &&
                     onOpenChild(child)
@@ -480,6 +591,13 @@ export default function MyChildPage({
           </p>
         </div>
       </div>
+      {healthChild && (
+        <HealthRecordModal
+          child={healthChild}
+          editable={false}
+          onClose={() => setHealthChild(null)}
+        />
+      )}
     </DashboardLayout>
   );
 }

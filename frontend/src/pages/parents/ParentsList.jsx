@@ -2,33 +2,42 @@ import { useState } from "react";
 import {
   Search,
   Plus,
-  Pencil,
   Eye,
-  Trash2,
   Phone,
   Users,
   UserCheck,
   X,
   Mail,
+  Pencil,
+  Link2,
+  Unlink,
 } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
 import ParentForm from "./ParentForm";
 import ConfirmModal from "../../components/ConfirmModal";
+import TempPasswordModal from "../../components/TempPasswordModal";
 import { useParents } from "../../context/ParentsContext";
+import { useChildren } from "../../context/ChildrenContext";
 import { strings as S } from "../../constants/strings";
 
 function StatusBadge({ status, onClick }) {
   const isActive = status === "نشط";
+  const style = {
+    backgroundColor: isActive ? "#4C857720" : "#C25B4A20",
+    color: isActive ? "#4C8577" : "#C25B4A",
+  };
+  const className = "text-xs font-medium px-2.5 py-1 rounded-full";
+
+  if (!onClick) {
+    return <span className={className} style={style}>{status}</span>;
+  }
 
   return (
     <button
       onClick={onClick}
-      className="text-xs font-medium px-2.5 py-1 rounded-full transition-all hover:opacity-80"
-      style={{
-        backgroundColor: isActive ? "#4C857720" : "#C25B4A20",
-        color: isActive ? "#4C8577" : "#C25B4A",
-      }}
+      className={`${className} transition-all hover:opacity-80`}
+      style={style}
       title={S.parents.statusToggleTitle}
     >
       {status}
@@ -36,8 +45,22 @@ function StatusBadge({ status, onClick }) {
   );
 }
 
-function ParentDetails({ parent, onClose }) {
+function ParentDetails({ parent, childrenList, onLink, onUnlink, onClose }) {
+  const [childId, setChildId] = useState("");
+  const [relationType, setRelationType] = useState("Father");
+  const [verified, setVerified] = useState(false);
+  const [busy, setBusy] = useState(false);
   if (!parent) return null;
+  const linked = parent.raw?.children || [];
+  const linkedIds = new Set(linked.map((c) => c.childId));
+  const available = (childrenList || []).filter((c) => !linkedIds.has(c.id));
+  const handleLink = async () => {
+    if (!childId || !verified || busy) return;
+    setBusy(true);
+    const res = await onLink(parent.id, childId, relationType, true);
+    setBusy(false);
+    if (res?.success) { setChildId(""); setVerified(false); }
+  };
 
   return (
     <div
@@ -103,7 +126,7 @@ function ParentDetails({ parent, onClose }) {
         </div>
 
         {/* Details */}
-        <div className="p-6 space-y-3">
+        <div className="p-6 space-y-3 max-h-[75vh] overflow-y-auto">
           <div
             className="rounded-2xl p-4"
             style={{
@@ -178,14 +201,68 @@ function ParentDetails({ parent, onClose }) {
                   {S.parents.detailChildrenLabel}
                 </p>
 
-                <p
-                  className="text-sm font-medium mt-0.5"
-                  style={{ color: "#2F3A36" }}
-                >
-                  {parent.childrenNames || S.parents.detailChildrenFallback}
-                </p>
+                <div className="mt-1.5 space-y-1.5">
+                  {linked.length === 0 ? (
+                    <p className="text-sm font-medium" style={{ color: "#2F3A36" }}>{S.parents.detailChildrenFallback}</p>
+                  ) : (
+                    linked.map((child) => (
+                      <div key={child.childId} className="flex items-center justify-between gap-2 text-xs">
+                        <span>{child.name} ({child.relationType})</span>
+                        <button
+                          type="button"
+                          onClick={() => onUnlink(parent.id, child.childId)}
+                          className="inline-flex items-center gap-1 text-[#C25B4A] hover:opacity-75"
+                          title="فك الارتباط"
+                        >
+                          <Unlink size={12} />
+                          فك
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
             </div>
+          </div>
+
+          <div className="rounded-2xl p-4 space-y-2.5" style={{ backgroundColor: "#F4F8F7", border: "1px solid #E2ECE8" }}>
+            <p className="text-xs font-bold flex items-center gap-1.5" style={{ color: "#2F3A36" }}>
+              <Link2 size={14} style={{ color: "#4C8577" }} />
+              ربط طفل بولي الأمر
+            </p>
+            <select
+              value={childId}
+              onChange={(e) => setChildId(e.target.value)}
+              className="w-full rounded-xl p-2 text-xs"
+              style={{ border: "1px solid #E2DCCC", backgroundColor: "#FFFFFF" }}
+            >
+              <option value="">اختر طفلًا</option>
+              {available.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+            <select
+              value={relationType}
+              onChange={(e) => setRelationType(e.target.value)}
+              className="w-full rounded-xl p-2 text-xs"
+              style={{ border: "1px solid #E2DCCC", backgroundColor: "#FFFFFF" }}
+            >
+              <option value="Father">أب</option>
+              <option value="Mother">أم</option>
+              <option value="Grandparent">جد/جدة</option>
+              <option value="Other">ولي أمر آخر</option>
+            </select>
+            <label className="flex items-start gap-2 text-[11px]" style={{ color: "#4A5551" }}>
+              <input type="checkbox" checked={verified} onChange={(e) => setVerified(e.target.checked)} className="mt-0.5" />
+              <span>تم التحقق من هوية ولي الأمر وصلة القرابة.</span>
+            </label>
+            <button
+              type="button"
+              disabled={!childId || !verified || busy}
+              onClick={handleLink}
+              className="w-full rounded-xl py-2 text-xs font-semibold text-white disabled:opacity-50"
+              style={{ backgroundColor: "#4C8577" }}
+            >
+              حفظ الربط
+            </button>
           </div>
 
           <div
@@ -234,15 +311,18 @@ export default function ParentsList({ onNavigate, onLogout }) {
     parentsList,
     addParent,
     updateParent,
+    linkChild,
+    unlinkChild,
     deleteParent,
-    toggleParentStatus,
   } = useParents();
+  const { childrenList, refreshChildren } = useChildren();
 
   const [search, setSearch] = useState("");
   const [formOpen, setFormOpen] = useState(false);
   const [editingParent, setEditingParent] = useState(null);
   const [viewingParent, setViewingParent] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
+  const [createdCredentials, setCreatedCredentials] = useState(null);
 
   const filtered = parentsList.filter(
     (p) =>
@@ -259,24 +339,17 @@ export default function ParentsList({ onNavigate, onLogout }) {
     setFormOpen(true);
   };
 
-  const handleEditClick = (parent) => {
-    setEditingParent(parent);
-    setFormOpen(true);
-  };
-
-  const handleSave = (formData) => {
-    if (editingParent) {
-      updateParent(editingParent.id, formData);
-    } else {
-      addParent(formData);
+  const handleSave = async (formData) => {
+    const result = editingParent ? await updateParent(editingParent.id, formData) : await addParent(formData);
+    if (result?.error) return;
+    if (!editingParent && result?.credentials?.tempPassword) {
+      setCreatedCredentials({
+        username: result.credentials.username,
+        tempPassword: result.credentials.tempPassword,
+      });
     }
-
     setFormOpen(false);
     setEditingParent(null);
-  };
-
-  const handleDelete = (id) => {
-    setDeleteTarget(id);
   };
 
   const confirmDelete = () => {
@@ -519,9 +592,6 @@ export default function ParentsList({ onNavigate, onLogout }) {
                   <td className="px-5 py-3">
                     <StatusBadge
                       status={p.status}
-                      onClick={() =>
-                        toggleParentStatus(p.id)
-                      }
                     />
                   </td>
 
@@ -537,28 +607,18 @@ export default function ParentsList({ onNavigate, onLogout }) {
                       >
                         <Eye size={16} />
                       </button>
-
                       <button
-                        onClick={() =>
-                          handleEditClick(p)
-                        }
+                        onClick={() => {
+                          setEditingParent(p);
+                          setFormOpen(true);
+                        }}
                         className="p-1.5 rounded-lg hover:opacity-70"
                         style={{ color: "#4C8577" }}
-                        title={S.common.edit}
+                        title="تعديل بيانات ولي الأمر"
                       >
                         <Pencil size={16} />
                       </button>
 
-                      <button
-                        onClick={() =>
-                          handleDelete(p.id)
-                        }
-                        className="p-1.5 rounded-lg hover:opacity-70"
-                        style={{ color: "#C25B4A" }}
-                        title={S.common.delete}
-                      >
-                        <Trash2 size={16} />
-                      </button>
                     </div>
                   </td>
                 </tr>
@@ -604,10 +664,28 @@ export default function ParentsList({ onNavigate, onLogout }) {
       {/* Parent Details */}
       {viewingParent && (
         <ParentDetails
-          parent={viewingParent}
+          parent={parentsList.find((item) => item.id === viewingParent.id) || viewingParent}
+          childrenList={childrenList}
+          onLink={async (gId, cId, rel, v) => {
+            const res = await linkChild(gId, cId, rel, v);
+            if (res?.success) await refreshChildren();
+            return res;
+          }}
+          onUnlink={async (gId, cId) => {
+            const res = await unlinkChild(gId, cId);
+            if (res?.success) await refreshChildren();
+            return res;
+          }}
           onClose={() => setViewingParent(null)}
         />
       )}
+
+      <TempPasswordModal
+        isOpen={!!createdCredentials}
+        username={createdCredentials?.username}
+        tempPassword={createdCredentials?.tempPassword}
+        onClose={() => setCreatedCredentials(null)}
+      />
 
       <ConfirmModal
         isOpen={!!deleteTarget}

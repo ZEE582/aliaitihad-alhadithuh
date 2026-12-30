@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useCallback } from "react";
+import { isForcedPasswordMode } from "../services/api";
 
 const ToastContext = createContext(null);
 
@@ -19,7 +20,10 @@ export function ToastProvider({ children }) {
   }, [removeToast]);
 
   const showSuccess = useCallback((message) => addToast(message, "success"), [addToast]);
-  const showError   = useCallback((message) => addToast(message, "error", 6000), [addToast]);
+  const showError   = useCallback((message) => {
+    if (isForcedPasswordMode()) return -1;
+    return addToast(message, "error", 6000);
+  }, [addToast]);
   const showWarning = useCallback((message) => addToast(message, "warning"), [addToast]);
   const showInfo    = useCallback((message) => addToast(message, "info"), [addToast]);
 

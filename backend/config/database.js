@@ -8,7 +8,11 @@ const useSQLite = isDevelopment && (!process.env.DB_HOST || process.env.DB_HOST 
 let sequelize;
 
 if (useSQLite) {
-  const sqlitePath = path.join(__dirname, '../../database.sqlite');
+  const isolatedTestPath = process.env.LEGACY_TEST_SQLITE_STORAGE;
+  if (isolatedTestPath && !/^e2e-test-/.test(path.basename(path.dirname(isolatedTestPath)))) {
+    throw new Error('Legacy E2E database must be in an isolated e2e-test-* directory');
+  }
+  const sqlitePath = isolatedTestPath || path.join(__dirname, '../../database.sqlite');
   sequelize = new Sequelize({
     dialect: 'sqlite',
     storage: sqlitePath,

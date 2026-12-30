@@ -136,9 +136,21 @@ async function run() {
   assert((await reqJson('GET', `${base}/attendance`, null, secretaryToken)).status === 200, '11. secretary GET /attendance = 200');
   assert((await reqJson('GET', `${base}/registration-requests`, null, secretaryToken)).status === 200, '12. secretary GET /registration-requests = 200');
 
-  // Secretary WRITE = 403 (children)
-  assert((await reqJson('POST', `${base}/children`, { Name: 'X' }, secretaryToken)).status === 403, '13. secretary POST /children = 403');
-  assert((await reqJson('PUT', `${base}/children/${childBody.PersonID}`, { F_name: 'X' }, secretaryToken)).status === 403, '14. secretary PUT /children/:id = 403');
+  // Secretary WRITE = allowed for children create/update (delete stays admin-only)
+  const secretaryCreate = await reqJson('POST', `${base}/children`, {
+    Name: 'Secretary Created Child',
+    F_name: 'Secretary',
+    L_name: 'Created',
+    gender: 'Male',
+    birth_date: '2021-03-03'
+  }, secretaryToken);
+  const secretaryCreateBody = await secretaryCreate.json();
+  assert(
+    secretaryCreate.status === 201 && Number.isInteger(secretaryCreateBody.PersonID),
+    '13. secretary POST /children = 201 (child write allowed)'
+  );
+  const secretaryChildUpdate = await reqJson('PUT', `${base}/children/${childBody.PersonID}`, { F_name: 'Updated By Sec' }, secretaryToken);
+  assert(secretaryChildUpdate.status === 200, '14. secretary PUT /children/:id = 200 (child write allowed)');
   assert((await reqJson('DELETE', `${base}/children/${childBody.PersonID}`, null, secretaryToken)).status === 403, '15. secretary DELETE /children/:id = 403');
 
   // Secretary WRITE = 403 (teachers)

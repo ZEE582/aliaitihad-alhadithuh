@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Plus, RotateCcw, Search } from "lucide-react";
+import { Plus, RotateCcw, Search, Trash2, Shield, UserCheck } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
 import ConfirmModal from "../../components/ConfirmModal";
 import TempPasswordModal from "../../components/TempPasswordModal";
 import { useToast } from "../../context/ToastContext";
+import { useUser } from "../../context/UserContext";
 import { strings as S } from "../../constants/strings";
 import { api } from "../../services/api";
 
@@ -13,6 +14,15 @@ const ROLE_LABELS = {
   secretary: S.users.roleSecretary,
   parent: S.users.roleParent,
   admin: S.users.roleAdmin,
+};
+
+const DELETE_ERROR_MESSAGES = {
+  self_disable: S.users.deleteSelfError,
+  last_admin: S.users.deleteAdminError,
+  forbidden: S.users.deleteForbiddenError,
+  self_roles: "اطلب من مدير آخر تعديل أدوار حسابك.",
+  teacher_required: "يجب توفر ملف معلمة نشط قبل منح دور معلمة.",
+  guardian_required: "يجب توفر ملف ولي أمر نشط قبل منح دور ولي أمر.",
 };
 
 // ======================================================
@@ -25,7 +35,11 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
     fullName: "",
     nationalId: "",
     phone: "",
-    roleType: "teacher",
+    email: "",
+    qualification: "",
+    emergencyPhone: "",
+    personId: "",
+    roles: ["teacher"],
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -36,7 +50,11 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
         fullName: "",
         nationalId: "",
         phone: "",
-        roleType: "teacher",
+        email: "",
+        qualification: "",
+        emergencyPhone: "",
+        personId: "",
+        roles: ["teacher"],
       });
       setError("");
     }
@@ -50,12 +68,15 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
   const handleSubmit = async (e) => {
     e.preventDefault();
 
+    const useExistingPerson = !!form.personId.trim();
     if (
-      !form.fullName.trim() ||
-      !form.nationalId.trim() ||
-      !form.phone.trim()
+      (!useExistingPerson && (!form.fullName.trim() || !form.nationalId.trim() || !form.phone.trim())) ||
+      !form.email.trim() ||
+      form.roles.length === 0 ||
+      (form.roles.includes("teacher") && !form.qualification.trim()) ||
+      (form.roles.includes("parent") && !form.emergencyPhone.trim())
     ) {
-      setError(S.users.requiredFields);
+      setError("يرجى تعبئة جميع الحقول المطلوبة واختيار دور واحد على الأقل.");
       return;
     }
 
@@ -63,12 +84,25 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
     setError("");
 
     try {
-      const data = await api.post("/users", {
-        fullName: form.fullName.trim(),
-        nationalId: form.nationalId.trim(),
-        phone: form.phone.trim(),
-        roleType: form.roleType,
-      });
+      const payload = {
+        username: form.email.trim().toLowerCase(),
+        email: form.email.trim().toLowerCase(),
+        roles: form.roles,
+        ...(form.roles.includes("teacher") ? { qualification: form.qualification.trim() } : {}),
+        ...(form.roles.includes("parent") ? { emergencyPhone: form.emergencyPhone.trim() } : {}),
+      };
+      if (useExistingPerson) {
+        payload.personId = Number(form.personId.trim());
+      } else {
+        const names = form.fullName.trim().split(/\s+/);
+        if (names.length < 2) throw new Error("يرجى كتابة الاسم الأول واسم العائلة.");
+        payload.firstName = names[0];
+        payload.lastName = names[names.length - 1];
+        payload.secondName = names.slice(1, -1).join(" ");
+        payload.nationalId = form.nationalId.trim();
+        payload.phone = form.phone.trim();
+      }
+      const data = await api.post("/users", payload);
       onCreated(data);
       onClose();
     } catch (err) {
@@ -82,7 +116,7 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" dir="rtl">
       <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
 
-      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 animate-in">
+      <div className="relative bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto animate-in">
         <button
           onClick={onClose}
           className="absolute top-3 left-3 text-gray-400 hover:text-gray-600 transition-colors text-xl leading-none"
@@ -106,6 +140,27 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
         </div>
 
         <form onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className="text-xs font-medium mb-1.5 block">البريد الإلكتروني واسم الدخول *</label>
+            <input type="email" required value={form.email} onChange={(e) => handleChange("email", e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl text-sm" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }} />
+          </div>
+          {form.roles.includes("teacher") && <div>
+            <label className="text-xs font-medium mb-1.5 block">المؤهل العلمي للمعلمة *</label>
+            <input required value={form.qualification} onChange={(e) => handleChange("qualification", e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl text-sm" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }} />
+          </div>}
+          {form.roles.includes("parent") && <div>
+            <label className="text-xs font-medium mb-1.5 block">هاتف طوارئ ولي الأمر *</label>
+            <input required value={form.emergencyPhone} onChange={(e) => handleChange("emergencyPhone", e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl text-sm" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }} />
+          </div>}
+          <div>
+            <label className="text-xs font-medium mb-1.5 block">رقم شخص موجود (اختياري لإعادة استخدام Person)</label>
+            <input type="number" value={form.personId} onChange={(e) => handleChange("personId", e.target.value)}
+              placeholder="اتركه فارغًا لإنشاء شخص جديد"
+              className="w-full px-3.5 py-2.5 rounded-xl text-sm" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }} />
+          </div>
           <div>
             <label className="text-xs font-medium mb-1.5 block" style={{ color: "#4A5551" }}>
               {S.users.labelFullName} *
@@ -147,18 +202,26 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
           </div>
 
           <div>
-            <label className="text-xs font-medium mb-1.5 block" style={{ color: "#4A5551" }}>
-              {S.users.labelRole} *
-            </label>
-            <select
-              value={form.roleType}
-              onChange={(e) => handleChange("roleType", e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl text-sm focus:outline-none"
-              style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9", color: "#2F3A36" }}
-            >
-              <option value="teacher">{S.users.roleTeacher}</option>
-              <option value="secretary">{S.users.roleSecretary}</option>
-            </select>
+            <p className="text-xs font-medium mb-1.5" style={{ color: "#4A5551" }}>
+              {S.users.labelRole} * (يمكن اختيار أكثر من دور)
+            </p>
+            <div className="grid grid-cols-2 gap-2 rounded-xl p-3" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }}>
+              {["admin", "secretary", "teacher", "parent"].map((role) => {
+                const checked = form.roles.includes(role);
+                return (
+                  <label key={role} className="flex items-center gap-2 text-xs cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) =>
+                        handleChange("roles", e.target.checked ? [...form.roles, role] : form.roles.filter((r) => r !== role))
+                      }
+                    />
+                    <span>{ROLE_LABELS[role] || role}</span>
+                  </label>
+                );
+              })}
+            </div>
           </div>
 
           <p className="text-xs leading-relaxed" style={{ color: "#7A8580" }}>
@@ -200,12 +263,19 @@ function AddUserModal({ isOpen, onClose, onCreated }) {
 
 export default function AdminUsersPage({ onNavigate, onLogout }) {
   const { showSuccess, showError } = useToast();
+  const { user } = useUser();
+
+  const currentRole = user?.roleType;
+  const isSecretary = currentRole === "secretary";
 
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [showAdd, setShowAdd] = useState(false);
   const [resetTarget, setResetTarget] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [rolesTarget, setRolesTarget] = useState(null);
+  const [editingRoles, setEditingRoles] = useState([]);
   const [tempCreds, setTempCreds] = useState(null);
 
   const fetchUsers = async () => {
@@ -226,7 +296,7 @@ export default function AdminUsersPage({ onNavigate, onLogout }) {
 
   const handleCreated = (data) => {
     showSuccess(S.users.addSuccess);
-    setTempCreds({ username: data.user.username, tempPassword: data.tempPassword });
+    setTempCreds({ username: data.username, tempPassword: data.tempPassword });
     fetchUsers();
   };
 
@@ -234,12 +304,48 @@ export default function AdminUsersPage({ onNavigate, onLogout }) {
     try {
       const data = await api.post(`/users/${resetTarget.id}/reset-password`);
       showSuccess(S.users.resetSuccess);
-      setTempCreds({ username: data.user.username, tempPassword: data.tempPassword });
+      setTempCreds({ username: data.username, tempPassword: data.tempPassword });
       setResetTarget(null);
       fetchUsers();
     } catch (err) {
       showError(err.message || S.users.resetFailed);
       setResetTarget(null);
+    }
+  };
+
+  const handleDelete = async () => {
+    try {
+       await api.put(`/users/${deleteTarget.id}/status`, { status: "Inactive" });
+      showSuccess(S.users.deleteSuccess);
+      setDeleteTarget(null);
+      fetchUsers();
+    } catch (err) {
+      showError(DELETE_ERROR_MESSAGES[err.code] || err.message || S.users.deleteFailed);
+      setDeleteTarget(null);
+    }
+  };
+
+  const canDelete = (u) => {
+    return currentRole === "admin" && u && u.id !== user?.id && u.status === "Active";
+  };
+  const handleReactivate = async (u) => {
+    try {
+      await api.put(`/users/${u.id}/status`, { status: "Active" });
+      showSuccess("تم إعادة تفعيل الحساب");
+      fetchUsers();
+    } catch (err) {
+      showError(DELETE_ERROR_MESSAGES[err.code] || err.message);
+    }
+  };
+  const handleSaveRoles = async () => {
+    if (!rolesTarget || editingRoles.length === 0) return;
+    try {
+      await api.put(`/users/${rolesTarget.id}/roles`, { roles: editingRoles });
+      showSuccess("تم تحديث أدوار الحساب");
+      setRolesTarget(null);
+      fetchUsers();
+    } catch (err) {
+      showError(DELETE_ERROR_MESSAGES[err.code] || err.message);
     }
   };
 
@@ -284,14 +390,16 @@ export default function AdminUsersPage({ onNavigate, onLogout }) {
               />
             </div>
 
-            <button
-              onClick={() => setShowAdd(true)}
-              className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors hover:opacity-90"
-              style={{ backgroundColor: "#4C8577", color: "#FBF7EF" }}
-            >
-              <Plus size={16} />
-              {S.users.addButton}
-            </button>
+            {!isSecretary && (
+              <button
+                onClick={() => setShowAdd(true)}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-medium transition-colors hover:opacity-90"
+                style={{ backgroundColor: "#4C8577", color: "#FBF7EF" }}
+              >
+                <Plus size={16} />
+                {S.users.addButton}
+              </button>
+            )}
           </div>
         </div>
 
@@ -343,20 +451,40 @@ export default function AdminUsersPage({ onNavigate, onLogout }) {
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-3 sm:w-40 shrink-0">
-                    <span
-                      className="text-xs font-medium px-2.5 py-1 rounded-full"
-                      style={{
-                        color: "#4C8577",
-                        backgroundColor: "#4C857720",
-                      }}
-                    >
-                      {ROLE_LABELS[u.roleType] || u.roleType}
-                    </span>
+                  <div className="flex flex-wrap items-center gap-1.5 sm:w-48 shrink-0">
+                    {(u.roles?.length ? u.roles : [u.roleType]).filter(Boolean).map((role) => (
+                      <span
+                        key={role}
+                        className="text-xs font-medium px-2 py-0.5 rounded-full"
+                        style={{ color: "#4C8577", backgroundColor: "#4C857720" }}
+                      >
+                        {ROLE_LABELS[role] || role}
+                      </span>
+                    ))}
+                    {u.status === "Inactive" && (
+                      <span className="text-[11px] font-medium px-2 py-0.5 rounded-full" style={{ color: "#C25B4A", backgroundColor: "#FBEAE7" }}>
+                        موقوف
+                      </span>
+                    )}
                   </div>
 
                   <div className="sm:mr-auto shrink-0 flex items-center gap-2">
-                    {u.roleType !== "admin" && (
+                    {!isSecretary && u.id !== user?.id && (
+                      <button
+                        onClick={() => {
+                          setRolesTarget(u);
+                          setEditingRoles(u.roles?.length ? [...u.roles] : u.roleType ? [u.roleType] : []);
+                        }}
+                        title="تعديل الأدوار"
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors hover:opacity-80"
+                        style={{ backgroundColor: "#EAF2EF", color: "#4C8577" }}
+                      >
+                        <Shield size={14} />
+                        الأدوار
+                      </button>
+                    )}
+
+                    {!isSecretary && u.id !== user?.id && (
                       <button
                         onClick={() => setResetTarget(u)}
                         title={S.users.resetButton}
@@ -365,6 +493,29 @@ export default function AdminUsersPage({ onNavigate, onLogout }) {
                       >
                         <RotateCcw size={14} />
                         {S.users.resetButton}
+                      </button>
+                    )}
+
+                    {!isSecretary && u.status === "Inactive" && (
+                      <button
+                        onClick={() => handleReactivate(u)}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors hover:opacity-80"
+                        style={{ backgroundColor: "#EAF2EF", color: "#4C8577" }}
+                      >
+                        <UserCheck size={14} />
+                        تفعيل
+                      </button>
+                    )}
+
+                    {canDelete(u) && (
+                      <button
+                        onClick={() => setDeleteTarget(u)}
+                        title={S.users.deleteButton}
+                        className="flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-medium transition-colors hover:opacity-80"
+                        style={{ backgroundColor: "#FBEAE7", border: "1px solid #F1D4CD", color: "#C25B4A" }}
+                      >
+                        <Trash2 size={14} />
+                        {S.users.deleteButton}
                       </button>
                     )}
                   </div>
@@ -390,6 +541,61 @@ export default function AdminUsersPage({ onNavigate, onLogout }) {
         onConfirm={handleReset}
         onCancel={() => setResetTarget(null)}
       />
+
+      <ConfirmModal
+        isOpen={!!deleteTarget}
+        title={S.users.confirmDeleteTitle}
+        message={S.users.confirmDeleteMessage(
+          deleteTarget?.fullName || deleteTarget?.username || ""
+        )}
+        confirmLabel={S.users.confirmDeleteLabel}
+        variant="danger"
+        onConfirm={handleDelete}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      {rolesTarget && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/40" dir="rtl">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-sm space-y-4 shadow-xl">
+            <h3 className="text-base font-bold" style={{ color: "#2F3A36" }}>
+              تعديل أدوار: {rolesTarget.fullName || rolesTarget.username}
+            </h3>
+            <div className="space-y-2">
+              {["admin", "secretary", "teacher", "parent"].map((role) => (
+                <label key={role} className="flex items-center gap-2.5 text-sm cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingRoles.includes(role)}
+                    onChange={(e) =>
+                      setEditingRoles((prev) => e.target.checked ? [...prev, role] : prev.filter((r) => r !== role))
+                    }
+                  />
+                  <span>{ROLE_LABELS[role] || role}</span>
+                </label>
+              ))}
+            </div>
+            <div className="flex gap-3 pt-2">
+              <button
+                type="button"
+                disabled={editingRoles.length === 0}
+                onClick={handleSaveRoles}
+                className="flex-1 rounded-xl py-2.5 text-sm font-semibold text-white disabled:opacity-50"
+                style={{ backgroundColor: "#4C8577" }}
+              >
+                حفظ
+              </button>
+              <button
+                type="button"
+                onClick={() => setRolesTarget(null)}
+                className="flex-1 rounded-xl py-2.5 text-sm font-semibold"
+                style={{ border: "1px solid #E2DCCC", color: "#4A5551" }}
+              >
+                إلغاء
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <TempPasswordModal
         isOpen={!!tempCreds}

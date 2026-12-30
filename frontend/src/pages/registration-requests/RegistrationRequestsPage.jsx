@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   CheckCircle2,
@@ -18,12 +18,14 @@ import {
 } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
-import ConfirmModal from "../../components/ConfirmModal";
 import TempPasswordModal from "../../components/TempPasswordModal";
 
 import { strings as S } from "../../constants/strings";
 
 import { useRegistrationRequests } from "../../context/RegistrationRequestsContext";
+import { useClasses } from "../../context/ClassesContext";
+import { useChildren } from "../../context/ChildrenContext";
+import { useParents } from "../../context/ParentsContext";
 
 // ======================================================
 // Status Badge
@@ -288,6 +290,38 @@ function RequestCard({
                 }
               />
             </div>
+
+            {Array.isArray(request.twins) && request.twins.length > 0 && (
+              <div
+                className="mt-4"
+              >
+                <p
+                  className="text-xs font-bold mb-2"
+                  style={{
+                    color: "#4C8577",
+                  }}
+                >
+                  {S.registrationRequests.twinsSectionLabel}
+                </p>
+
+                {request.twins.map((twin, index) => {
+                  const twinName =
+                    typeof twin === "string" ? twin : twin?.name || "";
+
+                  return (
+                    <div
+                      key={index}
+                      className="flex items-center justify-between gap-2 py-1.5 text-xs"
+                      style={{
+                        color: "#2F3A36",
+                      }}
+                    >
+                      <span>{twinName}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           {/* ==================================================
@@ -601,7 +635,11 @@ export default function RegistrationRequestsPage({
   const {
     requests,
     updateRequestStatus,
+    fetchRequestsFromApi = null,
   } = useRegistrationRequests();
+  const { classesList, refresh: refreshClasses } = useClasses();
+  const { refreshChildren } = useChildren();
+  const { fetchParents } = useParents();
 
   const [filter, setFilter] =
     useState("pending");
@@ -611,6 +649,15 @@ export default function RegistrationRequestsPage({
 
   const [approvedTemp, setApprovedTemp] =
     useState(null);
+  const [approveTarget, setApproveTarget] = useState(null);
+  const [approveClasses, setApproveClasses] = useState([]);
+  const [rejectReason, setRejectReason] = useState("");
+  const [identityVerified, setIdentityVerified] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+
+  useEffect(() => {
+    if (typeof fetchRequestsFromApi === "function") fetchRequestsFromApi();
+  }, [fetchRequestsFromApi]);
 
   // ======================================================
   // Counts
@@ -650,22 +697,35 @@ export default function RegistrationRequestsPage({
   // Approve
   // ======================================================
 
-  const handleApprove = async (request) => {
-    let twinNames = [];
-    if (request.twins && Array.isArray(request.twins)) {
-      twinNames = request.twins.filter(Boolean).slice(0, 10);
+  const handleApprove = (request) => {
+    setReviewError("");
+    setIdentityVerified(false);
+    setApproveClasses(Array(1 + (request.data?.additionalChildren?.length || 0)).fill(""));
+    setApproveTarget(request);
+  };
+  const confirmApprove = async () => {
+    if (!identityVerified) {
+      setReviewError("يجب تأكيد التحقق من هوية ولي الأمر قبل الموافقة.");
+      return;
     }
-
+    if (!approveTarget || approveClasses.slice(1).some((id) => !id)) {
+      setReviewError("يجب تحديد صف لكل طفل إضافي قبل الموافقة.");
+      return;
+    }
     const res = await updateRequestStatus(
-      request.id,
+      approveTarget.id,
       "approved",
-      { twinNames: twinNames }
+      { identityVerified: true, classId: approveClasses[0] ? Number(approveClasses[0]) : undefined,
+        additionalClassIds: approveClasses.slice(1).map(Number) }
     );
-
-    if (res?.data?.tempPassword) {
+    if (res?.error) { setReviewError(res.error); return; }
+    await Promise.all([refreshChildren(), refreshClasses(), fetchParents()]);
+    setApproveTarget(null);
+    setIdentityVerified(false);
+    if (res?.data?.credentials?.tempPassword) {
       setApprovedTemp({
-        username: res.data.username,
-        tempPassword: res.data.tempPassword,
+        username: res.data.credentials.username,
+        tempPassword: res.data.credentials.tempPassword,
       });
     }
   };
@@ -675,18 +735,22 @@ export default function RegistrationRequestsPage({
   // ======================================================
 
   const handleReject = (id) => {
+    setReviewError("");
+    setIdentityVerified(false);
     setRejectTarget(id);
   };
 
-  const confirmReject = () => {
-    if (rejectTarget) {
-      updateRequestStatus(
-        rejectTarget,
-        "rejected"
-      );
-    }
-
+  const confirmReject = async () => {
+    if (!rejectReason.trim()) { setReviewError("يرجى ذكر سبب الرفض."); return; }
+    const result = await updateRequestStatus(rejectTarget, "rejected", {
+      rejectionReason: rejectReason.trim(),
+      ...(identityVerified ? { identityVerified: true } : {}),
+    });
+    if (result?.error) { setReviewError(result.error); return; }
     setRejectTarget(null);
+    setRejectReason("");
+    setIdentityVerified(false);
+    setReviewError("");
   };
 
   // ======================================================
@@ -1088,14 +1152,55 @@ export default function RegistrationRequestsPage({
         )}
       </div>
 
-      <ConfirmModal
-        isOpen={!!rejectTarget}
-        title={S.registrationRequests.confirmRejectTitle}
-        message={S.registrationRequests.confirmRejectMessage}
-        confirmLabel={S.registrationRequests.confirmRejectLabel}
-        onConfirm={confirmReject}
-        onCancel={() => setRejectTarget(null)}
-      />
+      {approveTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" dir="rtl">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-md space-y-4">
+            <h3 className="font-bold">التحقق من الهوية وتوزيع الأطفال</h3>
+            <p className="text-sm">تأكد من هوية ولي الأمر قبل الموافقة. صف الطفل الأول اختياري ويمكن توزيعه لاحقًا، أما الأطفال الإضافيون فيلزم تحديد صف لكل منهم.</p>
+            {approveClasses.map((value, index) => (
+              <label key={index} className="block text-sm">
+                {index === 0 ? "معرّف صف الطفل الأول (اختياري)" : `معرّف صف الطفل الإضافي ${index} *`}
+                <select className="block w-full border rounded-xl p-2 mt-1"
+                  required={index > 0} value={value} onChange={(event) => setApproveClasses((old) =>
+                    old.map((item, i) => i === index ? event.target.value : item))}>
+                  <option value="">{index === 0 ? "توزيع لاحقًا" : "اختر صفًا"}</option>
+                  {classesList.filter((c) => c.status === "Active" && c.childCount < c.capacity)
+                    .map((c) => <option key={c.classId} value={c.classId}>{c.className} — {c.level} ({c.childCount}/{c.capacity})</option>)}
+                </select>
+              </label>
+            ))}
+            <label className="flex items-start gap-2.5 text-sm rounded-xl p-3" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }}>
+              <input type="checkbox" checked={identityVerified} onChange={(e) => setIdentityVerified(e.target.checked)} className="mt-1" />
+              <span>أؤكد أن الإدارة تحققت من هوية ولي الأمر فعليًا قبل إنشاء أو ربط الحساب.</span>
+            </label>
+            {reviewError && <p role="alert" className="text-red-700 text-sm">{reviewError}</p>}
+            <div className="flex gap-3">
+              <button className="rounded-xl bg-[#4C8577] text-white px-4 py-2 disabled:opacity-50" disabled={!identityVerified} onClick={confirmApprove}>تأكيد الموافقة</button>
+              <button onClick={() => { setApproveTarget(null); setIdentityVerified(false); }}>إلغاء</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {rejectTarget && (
+        <div className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4" dir="rtl">
+          <div className="bg-white rounded-2xl p-6 w-full max-w-md space-y-4">
+            <h3 className="font-bold">{S.registrationRequests.confirmRejectTitle}</h3>
+            <label className="block text-sm">سبب الرفض *
+              <textarea className="block w-full border rounded-xl p-2 mt-1" value={rejectReason}
+                onChange={(event) => setRejectReason(event.target.value)} />
+            </label>
+            <label className="flex items-start gap-2.5 text-xs rounded-xl p-3" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9" }}>
+              <input type="checkbox" checked={identityVerified} onChange={(e) => setIdentityVerified(e.target.checked)} className="mt-0.5" />
+              <span>تم التحقق من هوية مقدم الطلب (فعّل هذا الخيار فقط لإرسال إشعار لحساب ولي أمر قائم).</span>
+            </label>
+            {reviewError && <p role="alert" className="text-red-700 text-sm">{reviewError}</p>}
+            <div className="flex gap-3">
+              <button className="rounded-xl bg-[#C25B4A] text-white px-4 py-2" onClick={confirmReject}>{S.registrationRequests.confirmRejectLabel}</button>
+              <button onClick={() => { setRejectTarget(null); setIdentityVerified(false); }}>إلغاء</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <TempPasswordModal
         isOpen={!!approvedTemp}

@@ -1,203 +1,79 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { api } from "../services/api";
+import { api, getAuthToken } from "../services/api";
 import { useToast } from "./ToastContext";
-import { strings as S } from "../constants/strings";
 
 const ChildrenContext = createContext(null);
-
-const getErrorMessage = (err, fallback) => {
-  if (err?.status === 403) return S.context.children.error403;
-  if (err?.status === 404) return S.context.children.error404;
-  if (err?.status === 409) return err?.message || fallback;
-  if (err?.message?.toLowerCase().includes("network") || err?.message?.toLowerCase().includes("fetch"))
-    return S.context.children.errorNetwork;
-  return err?.message || fallback;
-};
-
-const calculateAgeYears = (birthDate) => {
+const ageYears = (birthDate) => {
   if (!birthDate) return "";
-  const birth = new Date(birthDate);
-  if (Number.isNaN(birth.getTime())) return "";
-  const now = new Date();
-  let years = now.getFullYear() - birth.getFullYear();
-  const beforeBirthday =
-    now.getMonth() < birth.getMonth() ||
-    (now.getMonth() === birth.getMonth() && now.getDate() < birth.getDate());
-  if (beforeBirthday) years -= 1;
-  return years >= 0 ? years : "";
+  const today = new Date();
+  const birth = new Date(`${birthDate}T00:00:00Z`);
+  let years = today.getUTCFullYear() - birth.getUTCFullYear();
+  if (today.getUTCMonth() < birth.getUTCMonth() ||
+    (today.getUTCMonth() === birth.getUTCMonth() && today.getUTCDate() < birth.getUTCDate())) years -= 1;
+  return Math.max(0, years);
 };
-
-const toDateOnly = (value) => {
-  if (value == null) return "";
-  return String(value).slice(0, 10);
-};
-
-const normalizeChild = (child) => ({
-  ...child,
-  id: child.PersonID,
-  name:
-    child.person?.Name ||
-    [child.F_name, child.S_name, child.Th_name, child.L_name].filter(Boolean).join(" "),
-  F_name: child.F_name || "",
-  S_name: child.S_name || "",
-  Th_name: child.Th_name || "",
-  L_name: child.L_name || "",
-  gender: child.gender || "",
-  birthDate: toDateOnly(child.birth_date),
-  age: calculateAgeYears(child.birth_date),
-  classID: child.classID ?? "",
-  section_id: child.section_id ?? "",
-  sectionName: child.section?.SectionName || "",
-  className: child.classRoom?.className || "",
-  classroom:
-    [child.section?.SectionName, child.classRoom?.className].filter(Boolean).join(" — ") ||
-    S.common.notSpecified,
-  parent: "",
-  status: S.common.statusActive,
-});
-
-const buildChildPayload = (formData) => ({
-  F_name: (formData.F_name || "").trim(),
-  S_name: (formData.S_name || "").trim(),
-  Th_name: (formData.Th_name || "").trim(),
-  L_name: (formData.L_name || "").trim(),
-  gender: formData.gender,
-  birth_date: formData.birth_date,
-  birthplace: (formData.birthplace || "").trim(),
-  classID: formData.classID === "" || formData.classID == null ? null : Number(formData.classID),
-  section_id:
-    formData.section_id === "" || formData.section_id == null ? null : Number(formData.section_id),
+const normalize = (child) => ({
+  ...child, id: child.personId, PersonID: child.personId,
+  F_name: child.firstName || "", S_name: child.secondName || "",
+  Th_name: child.thirdName || "", L_name: child.lastName || "",
+  birth_date: child.birthDate, classID: child.classId, section_id: child.classId,
+  age: ageYears(child.birthDate),
+  sectionName: child.classroom, className: child.classroom,
+  parentName: child.parent?.name || "", parentPhone: child.parentPhone || "",
+  status: child.status === "Inactive" ? "غير نشط" : "نشط",
 });
 
 export function ChildrenProvider({ children }) {
   const [childrenList, setChildrenList] = useState([]);
   const [loading, setLoading] = useState(false);
-  const { showSuccess, showError } = useToast();
-
-  const fetchChildrenFromApi = useCallback(async () => {
-    const token = localStorage.getItem("auth_token");
-    if (!token) return;
-
+  const { showError, showSuccess } = useToast();
+  const refreshChildren = useCallback(async () => {
+    if (!getAuthToken()) return;
     setLoading(true);
     try {
-      const data = await api.get("/children");
-      if (Array.isArray(data)) setChildrenList(data.map(normalizeChild));
-    } catch (err) {
-      console.error("API Fetch Children Error:", err);
-      showError(getErrorMessage(err, S.context.children.fetchFailed));
-    } finally {
-      setLoading(false);
-    }
+      const rows = await api.get("/children");
+      setChildrenList(Array.isArray(rows) ? rows.map(normalize) : []);
+    } catch (err) { showError(err.message); }
+    finally { setLoading(false); }
   }, [showError]);
+  useEffect(() => { refreshChildren(); }, [refreshChildren]);
 
-  useEffect(() => {
-    fetchChildrenFromApi();
-  }, [fetchChildrenFromApi]);
-
-  const addChild = async (formData) => {
-    const token = localStorage.getItem("auth_token");
-    if (!token) {
-      const msg = S.context.children.errorNetwork;
-      showError(msg);
-      return { error: msg };
-    }
-
+  const save = async (fn, successText) => {
     try {
-      const saved = await api.post("/children", buildChildPayload(formData));
-
-      if (formData.guardianId) {
-        try {
-          await api.post(`/parents/${formData.guardianId}/children`, { childId: saved.PersonID });
-        } catch (linkErr) {
-          console.error("API Link Guardian Error:", linkErr);
-          showError(S.context.children.linkGuardianFailed);
-        }
-      }
-
-      await fetchChildrenFromApi();
-      showSuccess(S.context.children.addSuccess);
-      return normalizeChild(saved);
+      const result = await fn();
+      await refreshChildren();
+      showSuccess(successText);
+      return { success: true, data: result };
     } catch (err) {
-      console.error("API Add Child Error:", err);
-      const msg = getErrorMessage(err, S.context.children.addFailed);
-      showError(msg);
-      return { error: msg };
+      showError(err.message);
+      return { error: err.message };
     }
   };
+  const payload = (form, create = false) => ({
+    firstName: form.F_name?.trim(), secondName: form.S_name?.trim(),
+    thirdName: form.Th_name?.trim(), lastName: form.L_name?.trim(),
+    gender: form.gender, birthDate: form.birth_date,
+    ...(create ? {
+      nationalId: form.nationalId, guardianId: Number(form.guardianId),
+      classId: Number(form.classID), enrollmentDate: new Date().toISOString().slice(0, 10),
+      relationType: form.relationType || "أب",
+      health: { declaration: form.healthDeclaration || "Unknown", allergies: [], diseases: [], vaccinations: [] },
+    } : {}),
+  });
+  const addChild = (form) => save(() => api.post("/children", payload(form, true)), "تم تسجيل الطفل");
+  const updateChild = (id, form) => save(() => api.put(`/children/${id}`, payload(form)), "تم تحديث الطفل");
+  const deleteChild = (id) => save(() => api.put(`/children/${id}/status`, { status: "Inactive" }), "تم أرشفة الطفل");
+  const addChildNote = (childId, note) => save(() => api.post("/notes", {
+    childId, receiverUserId: Number(note.receiverUserId),
+    noteText: note.text, noteCategory: note.type || "ملاحظة",
+  }), "تم حفظ الملاحظة");
 
-  const updateChild = async (id, formData) => {
-    const token = localStorage.getItem("auth_token");
-    if (!token) {
-      const msg = S.context.children.errorNetwork;
-      showError(msg);
-      return { error: msg };
-    }
-
-    try {
-      await api.put(`/children/${id}`, buildChildPayload(formData));
-      await fetchChildrenFromApi();
-      showSuccess(S.context.children.updateSuccess);
-      return { success: true };
-    } catch (err) {
-      console.error("API Update Child Error:", err);
-      const msg = getErrorMessage(err, S.context.children.updateFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const deleteChild = async (id) => {
-    const token = localStorage.getItem("auth_token");
-    if (!token) {
-      const msg = S.context.children.errorNetwork;
-      showError(msg);
-      return { error: msg };
-    }
-
-    try {
-      await api.delete(`/children/${id}`);
-      await fetchChildrenFromApi();
-      showSuccess(S.context.children.deleteSuccess);
-      return { success: true };
-    } catch (err) {
-      console.error("API Delete Child Error:", err);
-      const msg = getErrorMessage(err, S.context.children.deleteFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const addChildNote = (childId, noteData) => {
-    const newNote = { id: Date.now(), ...noteData };
-    setChildrenList((prev) =>
-      prev.map((child) =>
-        child.id === childId
-          ? { ...child, notes: [newNote, ...(child.notes || [])] }
-          : child
-      )
-    );
-    return newNote;
-  };
-
-  return (
-    <ChildrenContext.Provider
-      value={{
-        childrenList,
-        loading,
-        refreshChildren: fetchChildrenFromApi,
-        addChild,
-        updateChild,
-        deleteChild,
-        addChildNote,
-      }}
-    >
-      {children}
-    </ChildrenContext.Provider>
-  );
+  return <ChildrenContext.Provider value={{
+    childrenList, loading, refreshChildren, addChild, updateChild, deleteChild, addChildNote,
+  }}>{children}</ChildrenContext.Provider>;
 }
-
 export function useChildren() {
-  const ctx = useContext(ChildrenContext);
-  if (!ctx) throw new Error("useChildren لازم تستخدم جوا ChildrenProvider");
-  return ctx;
+  const value = useContext(ChildrenContext);
+  if (!value) throw new Error("ChildrenProvider is required");
+  return value;
 }

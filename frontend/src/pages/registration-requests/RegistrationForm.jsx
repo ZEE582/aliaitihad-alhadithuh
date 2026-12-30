@@ -3,6 +3,9 @@ import { ArrowRight, ArrowLeft, CheckCircle2 } from "lucide-react";
 import { useRegistrationRequests } from "../../context/RegistrationRequestsContext";
 
 import { strings as S } from "../../constants/strings";
+import DatePicker from "../../components/DatePicker";
+import { toLatinDigits } from "../../utils/dates";
+import { REBUILD } from "../../rebuild/permissions";
 
 const STEPS = [
   S.registrationForm.stepChildData,
@@ -29,6 +32,11 @@ const PARENTS_STATUS = [
   "منفصلين",
   "أحدهما متوفى",
 ];
+
+function normalizeTwin(twin) {
+  if (typeof twin === "string") return twin;
+  return twin?.name || "";
+}
 
 function Section({ title, children }) {
   return (
@@ -58,7 +66,35 @@ function TextField({
   type = "text",
   required = false,
   placeholder = "",
+  min,
+  max,
 }) {
+  if (type === "date") {
+    return (
+      <div>
+        <label
+          className="block text-sm font-medium mb-1.5"
+          style={{ color: "#2F3A36" }}
+        >
+          {label}
+          {required && (
+            <span style={{ color: "#C25B4A" }}> *</span>
+          )}
+        </label>
+
+        <DatePicker
+          value={value}
+          onChange={onChange}
+          min={min}
+          max={max}
+          required={required}
+        />
+      </div>
+    );
+  }
+
+  const numeric = type === "number" || type === "tel";
+
   return (
     <div>
       <label
@@ -74,9 +110,13 @@ function TextField({
       <input
         type={type}
         value={value}
-        onChange={(e) => onChange(e.target.value)}
+        onChange={(e) => onChange(numeric ? toLatinDigits(e.target.value) : e.target.value)}
         required={required}
         placeholder={placeholder}
+        min={min}
+        max={max}
+        lang={numeric ? "en-GB" : undefined}
+        dir={numeric ? "ltr" : undefined}
         className="w-full rounded-xl py-2.5 px-3 text-sm outline-none transition"
         style={{
           border: "1px solid #E2DCCC",
@@ -226,10 +266,16 @@ function CheckboxGroup({
 const initialForm = {
   // بيانات الطفل
   childName: "",
+  childNationalId: "",
+  requestedLevel: "",
+  healthDeclaration: "",
+  allergyNames: "",
+  vaccineNames: "",
+  careNotes: "",
+  additionalDetails: {},
   gender: "",
   birthDate: "",
   birthPlace: "",
-  enrollDate: "",
   address: "",
   homePhone: "",
   siblingsCount: "",
@@ -296,6 +342,9 @@ export default function RegistrationForm({
   const [step, setStep] = useState(0);
   const [form, setForm] = useState(initialForm);
   const [submitted, setSubmitted] = useState(false);
+  const [submitError, setSubmitError] = useState("");
+  const [receipt, setReceipt] = useState(null);
+  const [sending, setSending] = useState(false);
 
   const update = (field) => (value) => {
     setForm((prev) => ({
@@ -331,15 +380,31 @@ export default function RegistrationForm({
     );
   };
 
-  const handleSubmit = (event) => {
+  const handleSubmit = async (event) => {
     event.preventDefault();
+    if (sending) return;
+    setSending(true);
+    setSubmitError("");
 
-    const newRequest = submitRequest(form);
+    const twinsForSubmit = (form.twins || []).map(normalizeTwin).map((name) => name.trim()).filter(Boolean);
 
-    setSubmitted(true);
+    try {
+      const newRequest = await submitRequest({
+        ...form,
+        twins: twinsForSubmit,
+      });
 
-    if (onSubmitted) {
-      onSubmitted(newRequest);
+      if (newRequest?.error) throw new Error(newRequest.error);
+      setReceipt(newRequest);
+      setSubmitted(true);
+
+      if (onSubmitted) {
+        onSubmitted(newRequest);
+      }
+    } catch (err) {
+      setSubmitError(err.message || S.registrationForm.submitFailedMessage);
+    } finally {
+      setSending(false);
     }
   };
 
@@ -386,6 +451,19 @@ export default function RegistrationForm({
             }}
           >
             {S.registrationForm.keepContactInfoMessage}
+            {REBUILD && receipt && (
+              <div className="mt-3 break-all text-right" dir="rtl">
+                <p>احتفظ برقم الطلب ورمز المتابعة الخاص؛ تستطيع معرفة نتيجة القبول أو الرفض من شاشة الدخول.</p>
+                <p>رقم الطلب: {receipt.requestId}</p>
+                <p dir="ltr">{receipt.trackingToken}</p>
+                <button type="button" onClick={() => {
+                  const url = URL.createObjectURL(new Blob([JSON.stringify(receipt, null, 2)], { type: "application/json" }));
+                  const link = document.createElement("a");
+                  link.href = url; link.download = `registration-${receipt.requestId}.json`; link.click();
+                  URL.revokeObjectURL(url);
+                }} className="mt-2 underline">حفظ إيصال المتابعة الخاص</button>
+              </div>
+            )}
           </div>
 
           <button
@@ -470,6 +548,33 @@ export default function RegistrationForm({
         </div>
 
         <form onSubmit={handleSubmit}>
+          {REBUILD && (
+            <Section title="بيانات الهوية والمستوى والإقرار الصحي">
+              <TextField label="رقم هوية الطفل" value={form.childNationalId} onChange={update("childNationalId")} required />
+              <TextField label="المستوى المطلوب" value={form.requestedLevel} onChange={update("requestedLevel")} required />
+              <label className="block text-sm">الإقرار الصحي
+                <select className="w-full rounded-xl p-3 border mt-2" value={form.healthDeclaration} onChange={(e) => update("healthDeclaration")(e.target.value)} required>
+                  <option value="">اختر</option><option value="Provided">تم تعبئة الحالات</option>
+                  <option value="None">لا توجد حالات مرضية أو حساسية</option><option value="Unknown">غير معروف</option>
+                </select>
+              </label>
+              <TextField label="الحساسيات — افصل كل حساسية بسطر" value={form.allergyNames} onChange={update("allergyNames")} />
+              <TextField label="أسماء المطاعيم المتوفرة — لا تُدخل أسماء غير معروفة" value={form.vaccineNames} onChange={update("vaccineNames")} />
+              <TextField label="تعليمات الرعاية اللازمة للمعلمة" value={form.careNotes} onChange={update("careNotes")} />
+              {(form.twins || []).map((twin, index) => {
+                const details = form.additionalDetails[index] || {};
+                const setDetail = (key) => (value) => update("additionalDetails")({ ...form.additionalDetails, [index]: { ...details, [key]: value } });
+                return <div key={index} className="space-y-3 border rounded-xl p-3">
+                  <p>{normalizeTwin(twin)}</p>
+                  <TextField label="رقم الهوية" value={details.nationalId || ""} onChange={setDetail("nationalId")} required />
+                  <TextField label="تاريخ الميلاد" type="date" value={details.birthDate || ""} onChange={setDetail("birthDate")} required />
+                  <select aria-label="الجنس" required value={details.gender || ""} onChange={(e) => setDetail("gender")(e.target.value)}><option value="">الجنس</option><option value="Female">أنثى</option><option value="Male">ذكر</option></select>
+                  <select aria-label="الإقرار الصحي للطفل الإضافي" required value={details.healthDeclaration || ""} onChange={(e) => setDetail("healthDeclaration")(e.target.value)}><option value="">الإقرار الصحي</option><option value="Provided">معبأ</option><option value="None">لا توجد حالات</option><option value="Unknown">غير معروف</option></select>
+                  <TextField label="التفاصيل الصحية الخاصة بهذا الطفل" value={details.healthNotes || ""} onChange={setDetail("healthNotes")} />
+                </div>;
+              })}
+            </Section>
+          )}
           {/* =========================================
               STEP 1
           ========================================= */}
@@ -507,13 +612,6 @@ export default function RegistrationForm({
                     placeholder={S.registrationForm.birthPlacePlaceholder}
                   />
                 </div>
-
-                <TextField
-                  label={S.registrationForm.expectedEnrollDateLabel}
-                  type="date"
-                  value={form.enrollDate}
-                  onChange={update("enrollDate")}
-                />
               </Section>
 
               <Section title={S.registrationForm.sectionAddressAndContact}>
@@ -557,45 +655,59 @@ export default function RegistrationForm({
                   {S.registrationForm.twinsHint}
                 </p>
 
-                {form.twins.map((twinName, index) => (
-                  <div
-                    key={index}
-                    className="flex items-end gap-2 mb-2"
-                  >
-                    <div className="flex-1">
-                      <TextField
-                        label={`${S.registrationForm.twinsLabel} ${index + 1}`}
-                        value={twinName}
-                        onChange={(value) => {
-                          const updated = [...form.twins];
-                          updated[index] = value;
-                          update("twins")(updated);
-                        }}
-                        placeholder={S.registrationForm.childFullNamePlaceholder}
-                      />
-                    </div>
+                {form.twins.map((rawTwin, index) => {
+                  const twinName = normalizeTwin(rawTwin);
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const updated = form.twins.filter((_, i) => i !== index);
-                        update("twins")(updated);
-                      }}
-                      className="px-3 py-2.5 rounded-xl text-xs font-semibold transition"
-                      style={{
-                        border: "1px solid #E2DCCC",
-                        backgroundColor: "#FFFFFF",
-                        color: "#C25B4A",
-                      }}
+                  return (
+                    <div
+                      key={index}
+                      className="mb-3"
                     >
-                      {S.registrationForm.twinsRemoveButton}
-                    </button>
-                  </div>
-                ))}
+                      <div className="flex items-end gap-2">
+                        <div className="flex-1">
+                          <TextField
+                            label={`${S.registrationForm.twinsLabel} ${index + 1}`}
+                            value={twinName}
+                            onChange={(value) => {
+                              const updated = form.twins.map((item, i) =>
+                                i === index ? value : normalizeTwin(item)
+                              );
+                              update("twins")(updated);
+                            }}
+                            placeholder={S.registrationForm.childFullNamePlaceholder}
+                          />
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = form.twins
+                              .filter((_, i) => i !== index)
+                              .map(normalizeTwin);
+                            update("twins")(updated);
+                          }}
+                          className="px-3 py-2.5 rounded-xl text-xs font-semibold transition"
+                          style={{
+                            border: "1px solid #E2DCCC",
+                            backgroundColor: "#FFFFFF",
+                            color: "#C25B4A",
+                          }}
+                        >
+                          {S.registrationForm.twinsRemoveButton}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
 
                 <button
                   type="button"
-                  onClick={() => update("twins")([...form.twins, ""])}
+                  onClick={() =>
+                    update("twins")([
+                      ...form.twins.map(normalizeTwin),
+                      "",
+                    ])
+                  }
                   className="px-4 py-2 rounded-xl text-sm font-semibold transition"
                   style={{
                     border: "1px solid #4C8577",
@@ -906,6 +1018,19 @@ export default function RegistrationForm({
                 {S.registrationForm.privacyNotice}
               </div>
             </>
+          )}
+
+          {submitError && (
+            <div
+              className="rounded-xl p-3 mb-3 text-xs leading-relaxed"
+              style={{
+                backgroundColor: "#C25B4A10",
+                color: "#C25B4A",
+                border: "1px solid #C25B4A25",
+              }}
+            >
+              {submitError}
+            </div>
           )}
 
           {/* أزرار التنقل */}

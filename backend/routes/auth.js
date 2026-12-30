@@ -35,6 +35,7 @@ router.get('/me', auth, async (req, res) => {
         phone: req.user.phone,
         avatar: req.user.avatar,
         mustChangePassword: req.user.mustChangePassword,
+        createdAt: req.user.createdAt,
         classroom
       }
     });

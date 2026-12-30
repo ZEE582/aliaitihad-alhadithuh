@@ -1,16 +1,18 @@
-const { User, Person, Teacher, Section, sequelize } = require('../models');
+const { User, Person, Teacher, Section, Guardian, Child_Guardian, sequelize } = require('../models');
 const { Op } = require('sequelize');
+const { toLatinDigits } = require('../utils/digits');
 const passwordService = require('./PasswordService');
 
 const ROLE_PREFIX = { teacher: 'T', secretary: 'S' };
 
 class UserService {
   async createUser(userData, tempPassword) {
-    const { fullName, phone, roleType } = userData;
+    const { fullName, roleType } = userData;
+    const phone = toLatinDigits(userData.phone);
     const nationalId =
       userData.nationalId === undefined || userData.nationalId === null
         ? ''
-        : String(userData.nationalId).trim();
+        : toLatinDigits(String(userData.nationalId).trim());
 
     if (roleType === 'parent') {
       throw new Error('Parents are created from registration requests');
@@ -123,7 +125,7 @@ class UserService {
     return user;
   }
 
-  async updateUser(id, updateData, requesterRole = 'parent', requesterId = null) {
+  async updateUser(id, updateData, requesterRole = 'parent', requesterId = null, options = {}) {
     const user = await User.findByPk(id);
 
     if (!user) {
@@ -133,9 +135,55 @@ class UserService {
     // Build safe payload
     const safeData = {};
     if (updateData.fullName !== undefined) safeData.fullName = updateData.fullName;
-    if (updateData.email !== undefined) safeData.email = updateData.email;
-    if (updateData.phone !== undefined) safeData.phone = updateData.phone;
+    if (updateData.phone !== undefined) safeData.phone = toLatinDigits(updateData.phone);
     if (updateData.avatar !== undefined) safeData.avatar = updateData.avatar;
+
+    const requestedEmail =
+      updateData.email !== undefined && updateData.email !== null
+        ? String(updateData.email).trim()
+        : null;
+    const requestedUsername =
+      updateData.username !== undefined && updateData.username !== null
+        ? String(updateData.username).trim()
+        : null;
+
+    const emailTried = requestedEmail !== null && requestedEmail !== user.email;
+    const usernameTried = requestedUsername !== null && requestedUsername !== user.username;
+
+    if (emailTried || usernameTried) {
+      if (requesterRole !== 'admin') {
+        const error = new Error('Email and username can only be changed by an administrator');
+        error.status = 403;
+        error.code = 'email_change_forbidden';
+        throw error;
+      }
+
+      const nextEmail = emailTried ? requestedEmail : user.email;
+      const nextUsername = usernameTried ? requestedUsername : user.username;
+
+      if (emailTried && !nextEmail) {
+        const error = new Error('Email is required');
+        error.status = 400;
+        throw error;
+      }
+
+      const duplicate = await User.findOne({
+        where: {
+          [Op.or]: [{ email: nextEmail }, { username: nextUsername }],
+          id: { [Op.ne]: user.id }
+        }
+      });
+
+      if (duplicate) {
+        const error = new Error('Username or email already exists');
+        error.status = 409;
+        error.code = 'duplicate_email';
+        throw error;
+      }
+
+      if (emailTried) safeData.email = nextEmail;
+      if (usernameTried) safeData.username = nextUsername;
+    }
 
     // Only admin can change roles
     if (requesterRole === 'admin' && updateData.roleType !== undefined) {
@@ -147,6 +195,13 @@ class UserService {
     if (newPassword) {
       if (String(newPassword).length < 8) {
         throw new Error('Password must be at least 8 characters');
+      }
+
+      if (options.generatedTemp !== true && !passwordService.validateStrength(newPassword)) {
+        const error = new Error('Password must be at least 8 characters and contain at least one letter and one digit');
+        error.status = 400;
+        error.code = 'password_requirements';
+        throw error;
       }
 
       const isSelf = parseInt(id, 10) === requesterId;
@@ -212,12 +267,49 @@ class UserService {
           if (assignedSection) {
             const error = new Error('Teacher is assigned to a section and cannot be deleted');
             error.status = 409;
+            error.code = 'teacher_assigned_section';
             throw error;
           }
 
           const personId = teacher.PersonID;
           await teacher.destroy({ transaction });
           await Person.destroy({ where: { PersonID: personId }, transaction });
+        }
+      }
+
+      if (user.roleType === 'parent') {
+        const guardian = await Guardian.findOne({
+          where: { userId: user.id },
+          transaction
+        });
+
+        if (guardian) {
+          const links = await Child_Guardian.findAll({
+            where: { GID: guardian.GID },
+            transaction
+          });
+
+          for (const link of links) {
+            const guardianCount = await Child_Guardian.count({
+              where: { child_PersonID: link.child_PersonID },
+              transaction
+            });
+
+            if (guardianCount === 1) {
+              const error = new Error(
+                'Parent is the only guardian of a child and cannot be deleted'
+              );
+              error.status = 409;
+              error.code = 'parent_sole_guardian';
+              throw error;
+            }
+          }
+
+          await Child_Guardian.destroy({
+            where: { GID: guardian.GID },
+            transaction
+          });
+          await guardian.destroy({ transaction });
         }
       }
 

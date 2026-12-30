@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   Bell,
   Lock,
@@ -10,6 +10,9 @@ import {
 import DashboardLayout from "../../layouts/DashboardLayout";
 import ChangePasswordModal from "../../components/ChangePasswordModal";
 import { strings as S } from "../../constants/strings";
+import { api } from "../../services/api";
+import { useUser } from "../../context/UserContext";
+import { useToast } from "../../context/ToastContext";
 
 function ToggleRow({
   icon: Icon,
@@ -17,6 +20,7 @@ function ToggleRow({
   description,
   checked,
   onChange,
+  disabled = false,
 }) {
   return (
     <div
@@ -58,6 +62,7 @@ function ToggleRow({
       <button
         type="button"
         onClick={onChange}
+        disabled={disabled}
         className="w-11 h-6 rounded-full relative transition-all shrink-0"
         style={{
           backgroundColor: checked ? "#4C8577" : "#E2DCCC",
@@ -107,10 +112,44 @@ function SectionHeader({ icon: Icon, title, description }) {
   );
 }
 
+function PolicyRow({ label, value }) {
+  return (
+    <div
+      className="flex items-center justify-between gap-4 py-3"
+      style={{ borderBottom: "1px solid #F3EFE3" }}
+    >
+      <span className="text-sm" style={{ color: "#4A5551" }}>{label}</span>
+      <span className="text-sm font-semibold" style={{ color: "#2F3A36" }}>{value}</span>
+    </div>
+  );
+}
+
 export default function SettingsPage({ onNavigate, onLogout }) {
-  const [notifications, setNotifications] = useState(true);
-  const [smsAlerts, setSmsAlerts] = useState(false);
+  const { user } = useUser();
+  const { showSuccess, showError } = useToast();
+  const [settings, setSettings] = useState(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
+  const admin = user?.activeRole === "admin";
+
+  useEffect(() => {
+    let active = true;
+    api.get("/settings").then((data) => {
+      if (active) setSettings(data);
+    }).catch((err) => showError(err.message));
+    return () => { active = false; };
+  }, [showError]);
+
+  const toggleNotifications = async () => {
+    try {
+      const updated = await api.put("/settings", { inAppNotifications: !settings.inAppNotifications });
+      setSettings(updated);
+      showSuccess("تم حفظ الإعداد");
+    } catch (err) {
+      showError(err.message);
+    }
+  };
+
+  const policies = settings?.policies;
 
   return (
     <DashboardLayout
@@ -120,7 +159,6 @@ export default function SettingsPage({ onNavigate, onLogout }) {
       pageTitle={S.settings.pageTitle}
     >
       <div dir="rtl" className="max-w-2xl space-y-5">
-        {/* Intro */}
         <div
           className="rounded-3xl p-6 relative overflow-hidden"
           style={{
@@ -159,7 +197,6 @@ export default function SettingsPage({ onNavigate, onLogout }) {
           </div>
         </div>
 
-        {/* Notifications */}
         <div
           className="rounded-3xl p-6"
           style={{
@@ -172,27 +209,19 @@ export default function SettingsPage({ onNavigate, onLogout }) {
             title={S.settings.notificationsSectionTitle}
             description={S.settings.notificationsSectionDesc}
           />
-
           <ToggleRow
             icon={Bell}
             label={S.settings.inAppNotificationsLabel}
             description={S.settings.inAppNotificationsDesc}
-            checked={notifications}
-            onChange={() => setNotifications((v) => !v)}
+            checked={!!settings?.inAppNotifications}
+            onChange={toggleNotifications}
+            disabled={!admin || !settings}
           />
-
-          <div style={{ borderBottom: "none" }}>
-            <ToggleRow
-              icon={Bell}
-              label={S.settings.smsAlertsLabel}
-              description={S.settings.smsAlertsDesc}
-              checked={smsAlerts}
-              onChange={() => setSmsAlerts((v) => !v)}
-            />
-          </div>
+          <p className="text-xs mt-3" style={{ color: "#A8B0AB" }}>
+            الإشعارات داخل التطبيق فقط؛ لا يُفعّل إرسال SMS أو بريد إلكتروني، ولا تتغير هذه الإعدادات إلا من قِبل المدير.
+          </p>
         </div>
 
-        {/* Security */}
         <div
           className="rounded-3xl p-6"
           style={{
@@ -205,48 +234,29 @@ export default function SettingsPage({ onNavigate, onLogout }) {
             title={S.settings.securitySectionTitle}
             description={S.settings.securitySectionDesc}
           />
-
           <button
             type="button"
             onClick={() => setShowChangePassword(true)}
             className="w-full flex items-center justify-between rounded-2xl p-3.5 transition-all hover:bg-[#FCFAF4]"
-            style={{
-              border: "1px solid #F0ECE2",
-            }}
+            style={{ border: "1px solid #F0ECE2" }}
           >
             <div className="flex items-center gap-3">
-              <div
-                className="w-9 h-9 rounded-xl flex items-center justify-center"
-                style={{ backgroundColor: "#FCFAF4" }}
-              >
+              <div className="w-9 h-9 rounded-xl flex items-center justify-center" style={{ backgroundColor: "#FCFAF4" }}>
                 <Lock size={16} style={{ color: "#4C8577" }} />
               </div>
-
               <div className="text-right">
-                <p
-                  className="text-sm font-semibold"
-                  style={{ color: "#2F3A36" }}
-                >
+                <p className="text-sm font-semibold" style={{ color: "#2F3A36" }}>
                   {S.settings.changePasswordLabel}
                 </p>
-
-                <p
-                  className="text-xs mt-0.5"
-                  style={{ color: "#A8B0AB" }}
-                >
+                <p className="text-xs mt-0.5" style={{ color: "#A8B0AB" }}>
                   {S.settings.changePasswordDesc}
                 </p>
               </div>
             </div>
-
-            <ChevronLeft
-              size={17}
-              style={{ color: "#A8B0AB" }}
-            />
+            <ChevronLeft size={17} style={{ color: "#A8B0AB" }} />
           </button>
         </div>
 
-        {/* Language */}
         <div
           className="rounded-3xl p-6"
           style={{
@@ -256,48 +266,25 @@ export default function SettingsPage({ onNavigate, onLogout }) {
         >
           <SectionHeader
             icon={Globe}
-            title={S.settings.languageSectionTitle}
-            description={S.settings.languageSectionDesc}
+            title="سياسات النظام المعتمدة"
+            description="قيم فعّالة يُطبّقها الخادم، معروضة للاطلاع"
           />
-
-          <div
-            className="flex items-center justify-between gap-4 rounded-2xl p-3.5"
-            style={{
-              backgroundColor: "#FCFAF4",
-              border: "1px solid #EDE7D9",
-            }}
-          >
-            <div className="flex items-center gap-3">
-              <Globe
-                size={17}
-                style={{ color: "#4C8577" }}
-              />
-
-              <span
-                className="text-sm font-medium"
-                style={{ color: "#2F3A36" }}
-              >
-                {S.settings.systemLanguageLabel}
-              </span>
+          {policies ? (
+            <div>
+              <PolicyRow label="عمر القبول" value={`${policies.admissionMinMonths}–${policies.admissionMaxMonths} شهرًا`} />
+              <PolicyRow label="إنذار الغياب بعد" value={`${policies.absenceWarningDays} أيام دوام`} />
+              <PolicyRow label="الحد الأقصى للمرفق" value={`${Math.round(policies.maxUploadBytes / (1024 * 1024))} ميغابايت`} />
+              <PolicyRow label="اللغة والاتجاه" value="العربية (RTL)" />
+              <PolicyRow label="النسخ الاحتياطي التلقائي" value="غير مفعّل" />
             </div>
-
-            <select
-              className="rounded-xl py-2 px-3 text-sm outline-none"
-              style={{
-                border: "1px solid #E2DCCC",
-                backgroundColor: "#FFFFFF",
-                color: "#2F3A36",
-              }}
-            >
-              <option>{S.settings.languageArabic}</option>
-              <option>{S.settings.languageEnglish}</option>
-            </select>
-          </div>
+          ) : (
+            <p className="text-xs" style={{ color: "#A8B0AB" }}>جارٍ تحميل السياسات…</p>
+          )}
         </div>
       </div>
 
       {showChangePassword && (
-        <ChangePasswordModal />
+        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
       )}
     </DashboardLayout>
   );

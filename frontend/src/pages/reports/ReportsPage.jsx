@@ -11,10 +11,13 @@ import {
 import DashboardLayout from "../../layouts/DashboardLayout";
 
 import { strings as S } from "../../constants/strings";
+import DatePicker from "../../components/DatePicker";
+import { formatDate as formatLatnDate } from "../../utils/dates";
+import { api } from "../../services/api";
+import { useToast } from "../../context/ToastContext";
 
 import { useUser } from "../../context/UserContext";
 import { useChildren } from "../../context/ChildrenContext";
-import { useAttendance } from "../../context/AttendanceContext";
 
 const reportTypes = [
   {
@@ -40,7 +43,7 @@ const reportTypes = [
 export default function ReportsPage({ onNavigate, onLogout }) {
   const { user } = useUser();
   const { childrenList } = useChildren();
-  const { records } = useAttendance();
+  const { showError } = useToast();
 
   const [reportType, setReportType] = useState("attendance");
   const [classroom, setClassroom] = useState("الكل");
@@ -59,14 +62,8 @@ export default function ReportsPage({ onNavigate, onLogout }) {
 
   const SelectedIcon = selectedReport?.icon || FileBarChart;
 
-  const visibleChildren = useMemo(() => {
-    if (isTeacher) {
-      return childrenList.filter(
-        (child) => child.classroom === user.classroom
-      );
-    }
-    return childrenList;
-  }, [childrenList, isTeacher, user]);
+  // GET /children is already scoped by the server, including teachers.
+  const visibleChildren = childrenList;
 
   const classrooms = useMemo(() => {
     if (isParent || isTeacher) return [];
@@ -88,58 +85,35 @@ export default function ReportsPage({ onNavigate, onLogout }) {
         );
   }, [visibleChildren, classroom, isParent, isTeacher]);
 
-  const inDateRange = (date) => {
-    if (fromDate && date < fromDate) return false;
-    if (toDate && date > toDate) return false;
-    return true;
-  };
-
-  const handleShowReport = () => {
+  const handleShowReport = async () => {
     setReportMessage("");
 
-    if (reportType === "behavior") {
-      setReportData(null);
-      setReportMessage(S.reports.reportBehaviorUnavailable);
-      return;
-    }
-
-    if (reportType === "children") {
-      const rows = filteredChildren.map((child) => ({
-        name: child.name,
-        classroom: child.classroom,
-        status: child.status,
-      }));
+    try {
+      const query = fromDate && toDate ? `?from=${encodeURIComponent(fromDate)}&to=${encodeURIComponent(toDate)}` : "";
+      const result = await api.get(`/reports${query}`);
+      const ids = new Set(filteredChildren.map((child) => Number(child.id)));
+      const rows = reportType === "behavior"
+        ? (result.notes || [])
+          .filter((note) => !note.childId || ids.has(Number(note.childId)))
+          .map((note) => ({
+            id: note.noteId,
+            child: note.childName || childrenList.find((child) => Number(child.id) === Number(note.childId))?.name || "—",
+            category: note.noteCategory || "ملاحظة",
+            text: note.noteText,
+            date: note.noteDate ? formatLatnDate(new Date(note.noteDate)) : "—",
+          }))
+        : (result.children || []).filter((row) => ids.has(Number(row.childId))).map((row) =>
+        reportType === "children"
+          ? { name: row.name, classroom: row.className,
+              status: childrenList.find((child) => Number(child.id) === Number(row.childId))?.status || "" }
+          : { name: row.name, present: row.present,
+              excused: row.excused, unexcused: row.unexcused });
       setReportData(rows);
-      setGeneratedAt(new Date().toLocaleDateString("ar-EG"));
-      return;
+      setGeneratedAt(formatLatnDate(new Date(result.generatedAt)));
+    } catch (err) {
+      showError(err.message);
+      setReportData(null);
     }
-
-    const rows = filteredChildren.map((child) => {
-      const childRecords = records.filter(
-        (record) =>
-          record.childId === child.id &&
-          inDateRange(record.date)
-      );
-
-      return {
-        name: child.name,
-        present: childRecords.filter(
-          (record) => record.status === "present"
-        ).length,
-        late: childRecords.filter(
-          (record) => record.status === "late"
-        ).length,
-        excused: childRecords.filter(
-          (record) => record.status === "absent_excused"
-        ).length,
-        unexcused: childRecords.filter(
-          (record) => record.status === "absent_unexcused"
-        ).length,
-      };
-    });
-
-    setReportData(rows);
-    setGeneratedAt(new Date().toLocaleDateString("ar-EG"));
   };
 
   const handleExportPdf = () => {
@@ -341,16 +315,10 @@ export default function ReportsPage({ onNavigate, onLogout }) {
               {S.reports.fromDateLabel}
             </label>
 
-            <input
-              type="date"
+            <DatePicker
               value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="w-full rounded-xl py-2.5 px-3 text-sm outline-none"
-              style={{
-                border: "1px solid #E2DCCC",
-                backgroundColor: "#FCFAF4",
-                color: "#2F3A36",
-              }}
+              onChange={setFromDate}
+              max={toDate || undefined}
             />
           </div>
 
@@ -363,16 +331,10 @@ export default function ReportsPage({ onNavigate, onLogout }) {
               {S.reports.toDateLabel}
             </label>
 
-            <input
-              type="date"
+            <DatePicker
               value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="w-full rounded-xl py-2.5 px-3 text-sm outline-none"
-              style={{
-                border: "1px solid #E2DCCC",
-                backgroundColor: "#FCFAF4",
-                color: "#2F3A36",
-              }}
+              onChange={setToDate}
+              min={fromDate || undefined}
             />
           </div>
         </div>
@@ -487,7 +449,28 @@ export default function ReportsPage({ onNavigate, onLogout }) {
             </p>
           ) : (
             <div className="overflow-x-auto">
-              {reportType === "children" ? (
+              {reportType === "behavior" ? (
+                <table className="w-full text-sm" style={{ borderCollapse: "collapse" }}>
+                  <thead>
+                    <tr style={{ backgroundColor: "#F4F8F7", color: "#2F3A36" }}>
+                      <th className="text-right py-3 px-4 font-semibold" style={{ borderBottom: "1px solid #E2ECE8" }}>الطفل</th>
+                      <th className="text-right py-3 px-4 font-semibold" style={{ borderBottom: "1px solid #E2ECE8" }}>النوع</th>
+                      <th className="text-right py-3 px-4 font-semibold" style={{ borderBottom: "1px solid #E2ECE8" }}>الملاحظة</th>
+                      <th className="text-right py-3 px-4 font-semibold" style={{ borderBottom: "1px solid #E2ECE8" }}>التاريخ</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {reportData.map((row) => (
+                      <tr key={row.id} style={{ borderBottom: "1px solid #F3EFE3" }}>
+                        <td className="py-3 px-4 font-medium" style={{ color: "#2F3A36" }}>{row.child}</td>
+                        <td className="py-3 px-4" style={{ color: "#4C8577" }}>{row.category}</td>
+                        <td className="py-3 px-4" style={{ color: "#4A5551" }}>{row.text}</td>
+                        <td className="py-3 px-4 whitespace-nowrap" style={{ color: "#7A8580" }}>{row.date}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              ) : reportType === "children" ? (
                 <table
                   className="w-full text-sm"
                   style={{ borderCollapse: "collapse" }}
@@ -578,12 +561,6 @@ export default function ReportsPage({ onNavigate, onLogout }) {
                         className="text-center py-3 px-4 font-semibold"
                         style={{ borderBottom: "1px solid #E2ECE8" }}
                       >
-                        {S.reports.colLate}
-                      </th>
-                      <th
-                        className="text-center py-3 px-4 font-semibold"
-                        style={{ borderBottom: "1px solid #E2ECE8" }}
-                      >
                         {S.reports.colExcused}
                       </th>
                       <th
@@ -620,12 +597,6 @@ export default function ReportsPage({ onNavigate, onLogout }) {
                           style={{ color: "#4A5551" }}
                         >
                           {row.present}
-                        </td>
-                        <td
-                          className="text-center py-3 px-4"
-                          style={{ color: "#4A5551" }}
-                        >
-                          {row.late}
                         </td>
                         <td
                           className="text-center py-3 px-4"

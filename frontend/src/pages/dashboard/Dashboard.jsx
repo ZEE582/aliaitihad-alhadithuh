@@ -1,22 +1,21 @@
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Baby,
   Users,
   GraduationCap,
   ClipboardCheck,
-  UserPlus,
   ClipboardList,
   StickyNote,
   MessageSquare,
 } from "lucide-react";
 
 import { strings as S } from "../../constants/strings";
+import { api } from "../../services/api";
+import { formatDateTime } from "../../utils/dates";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
 
 import { useChildren } from "../../context/ChildrenContext";
-import { useParents } from "../../context/ParentsContext";
-import { useTeachers } from "../../context/TeachersContext";
-import { useClasses } from "../../context/ClassesContext";
 import { useUser } from "../../context/UserContext";
 import { useMessages } from "../../context/MessagesContext";
 
@@ -87,9 +86,8 @@ function TeacherDashboard({ onNavigate }) {
   const { childrenList } = useChildren();
   const { messages } = useMessages();
 
-  const myStudents = childrenList.filter(
-    (c) => c.classroom === user.classroom
-  );
+  // GET /children already scopes children to the teacher's active classes.
+  const myStudents = childrenList;
 
   const myStudentIds = myStudents.map(
     (c) => c.id
@@ -99,7 +97,7 @@ function TeacherDashboard({ onNavigate }) {
     .filter(
       (m) =>
         myStudentIds.includes(m.childId) &&
-        m.fromRole === "parent"
+        m.fromRole === "other"
     )
     .slice(-5)
     .reverse();
@@ -107,8 +105,8 @@ function TeacherDashboard({ onNavigate }) {
   const unreadFromParents = messages.filter(
     (m) =>
       myStudentIds.includes(m.childId) &&
-      m.fromRole === "parent" &&
-      !m.read
+      m.fromRole === "other" &&
+      !m.isRead
   ).length;
 
   const activeStudents = myStudents.filter(
@@ -553,83 +551,125 @@ function TeacherDashboard({ onNavigate }) {
 // Dashboard المدير
 // ======================================================
 
+function formatActivityTime(iso) {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return formatDateTime(date);
+}
+
 function AdminDashboard({ onNavigate }) {
-  const { childrenList } = useChildren();
-  const { parentsList } = useParents();
-  const { teachersList } = useTeachers();
-  const { classesList } = useClasses();
+  const { user } = useUser();
+  const [stats, setStats] = useState(null);
+  const [activity, setActivity] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState(false);
+  const inFlight = useRef(false);
 
-  const activeChildrenCount = childrenList.filter(
-    (c) => c.status === "نشط"
-  ).length;
+  const isSecretary = user?.roleType === "secretary";
+  const canViewNotes = !isSecretary;
 
-  const stats = [
+  const load = useCallback(async (isRefresh) => {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    if (isRefresh) setRefreshing(true);
+    else setLoading(true);
+    setError(false);
+    try {
+      const [statsData, activityData] = await Promise.all([
+        api.get("/dashboard/stats"),
+        api.get("/dashboard/activity"),
+      ]);
+      setStats(statsData);
+      setActivity(Array.isArray(activityData) ? activityData : []);
+    } catch (err) {
+      console.error("Dashboard Fetch Error:", err);
+      setError(true);
+    } finally {
+      inFlight.current = false;
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    load(false);
+    const interval = setInterval(() => load(true), 60000);
+    return () => clearInterval(interval);
+  }, [load]);
+
+  if (loading && !stats) {
+    return (
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className="rounded-2xl p-5 h-[92px]"
+              style={{ backgroundColor: "#FFFFFF", border: "1px solid #EDE7D9" }}
+            >
+              <div className="h-3 w-24 rounded" style={{ backgroundColor: "#F3EFE3" }} />
+              <div className="h-6 w-16 rounded mt-3" style={{ backgroundColor: "#F3EFE3" }} />
+            </div>
+          ))}
+        </div>
+        <p className="text-sm" style={{ color: "#A8B0AB" }}>
+          {S.dashboard.adminLoading}
+        </p>
+      </div>
+    );
+  }
+
+  if (error && !stats) {
+    return (
+      <div
+        className="rounded-2xl p-8 text-center"
+        style={{ backgroundColor: "#FFFFFF", border: "1px solid #EDE7D9" }}
+      >
+        <p className="text-sm mb-4" style={{ color: "#C25B4A" }}>
+          {S.dashboard.adminLoadError}
+        </p>
+        <button
+          onClick={() => load(false)}
+          className="rounded-xl px-4 py-2 text-sm font-semibold"
+          style={{ backgroundColor: "#4C8577", color: "#FBF7EF" }}
+        >
+          {S.dashboard.adminRetry}
+        </button>
+      </div>
+    );
+  }
+
+  if (!stats) return null;
+
+  const statsCards = [
     {
       key: "children",
       label: S.dashboard.adminStatTotalChildren,
-      value: childrenList.length,
+      value: stats.children.total,
       icon: Baby,
       color: "#4C8577",
     },
-
     {
-      key: "activeChildren",
-      label: S.dashboard.adminStatActiveChildren,
-      value: activeChildrenCount,
-      icon: ClipboardCheck,
+      key: "withoutSection",
+      label: S.dashboard.adminStatWithoutSection,
+      value: stats.children.withoutSection,
+      icon: Users,
       color: "#E8B24D",
     },
-
     {
       key: "teachers",
       label: S.dashboard.adminStatTeachersCount,
-      value: teachersList.length,
+      value: stats.teachers.total,
       icon: GraduationCap,
       color: "#6E8FB0",
     },
-
     {
-      key: "parents",
-      label: S.dashboard.adminStatParents,
-      value: parentsList.length,
-      icon: Users,
+      key: "requests",
+      label: S.dashboard.adminStatPendingRequests,
+      value: stats.registrationRequests.pending,
+      icon: ClipboardList,
       color: "#C25B4A",
-    },
-  ];
-
-  const classDistribution = classesList.map((cls) => ({
-    classroom: cls.name,
-
-    count: childrenList.filter(
-      (c) => c.classroom === cls.name
-    ).length,
-
-    total: cls.capacity,
-  }));
-
-  const recentActivity = [
-    {
-      id: 1,
-      text: S.dashboard.recentActivityAbsenceRecorded,
-      time: S.dashboard.recentActivityTime20Minutes,
-    },
-
-    {
-      id: 2,
-      text: S.dashboard.recentActivityNoteAdded,
-      time: S.dashboard.recentActivityTime1Hour,
-    },
-
-    {
-      id: 3,
-      text: S.dashboard.recentActivityChildAdded,
-      time: S.dashboard.recentActivityTimeToday915,
-    },
-
-    {
-      id: 4,
-      text: S.dashboard.recentActivityParentUpdated,
-      time: S.dashboard.recentActivityTimeYesterday,
     },
   ];
 
@@ -637,175 +677,268 @@ function AdminDashboard({ onNavigate }) {
     {
       key: "attendance",
       label: S.dashboard.adminQuickActionAttendanceToday,
-      icon: ClipboardList,
+      icon: ClipboardCheck,
     },
-
     {
       key: "children",
       label: S.dashboard.adminQuickActionAddChild,
-      icon: UserPlus,
+      icon: Baby,
     },
-
     {
+      key: "registration-requests",
+      label: S.dashboard.adminQuickActionRequests,
+      icon: ClipboardList,
+    },
+  ];
+
+  if (canViewNotes) {
+    quickActions.push({
       key: "notes",
       label: S.dashboard.adminQuickActionAddNote,
       icon: StickyNote,
-    },
+    });
+  }
+
+  const maxClassCount = Math.max(1, ...stats.children.byClass.map((c) => c.count));
+  const maxDayTotal = Math.max(1, ...stats.attendanceLast7Days.map((d) => d.total));
+  const attendance = stats.attendanceToday;
+  const hasAttendance = attendance.total > 0;
+  const hasWeek = stats.attendanceLast7Days.some((d) => d.total > 0);
+
+  const attendanceItems = [
+    { key: "present", label: S.dashboard.adminAttendancePresent, value: attendance.present, color: "#4C8577" },
+    { key: "absent", label: S.dashboard.adminAttendanceAbsent, value: attendance.absent, color: "#C25B4A" },
+    { key: "late", label: S.dashboard.adminAttendanceLate, value: attendance.late, color: "#E8B24D" },
+    { key: "excused", label: S.dashboard.adminAttendanceExcused, value: attendance.excused, color: "#6E8FB0" },
   ];
 
   return (
     <>
+      <div className="flex items-center justify-between mb-4">
+        <p className="text-xs" style={{ color: "#A8B0AB" }}>
+          {S.dashboard.adminLastUpdated(formatActivityTime(stats.generatedAt))}
+        </p>
+        <button
+          onClick={() => load(true)}
+          disabled={refreshing}
+          className="rounded-xl px-3 py-1.5 text-xs font-semibold"
+          style={{
+            backgroundColor: "#FFFFFF",
+            border: "1px solid #EDE7D9",
+            color: "#4C8577",
+            opacity: refreshing ? 0.6 : 1,
+          }}
+        >
+          {refreshing ? S.dashboard.adminRefreshing : `↻ ${S.dashboard.adminRefresh}`}
+        </button>
+      </div>
+
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
-
-        {stats.map((s) => {
+        {statsCards.map((s) => {
           const { key, ...rest } = s;
-          return (
-            <StatCard
-              key={key}
-              {...rest}
-            />
-          );
+          return <StatCard key={key} {...rest} />;
         })}
-
       </div>
 
       <div className="flex flex-wrap gap-3 mb-6">
+        {quickActions.map(({ key, label, icon: Icon }) => (
+          <button
+            key={key}
+            onClick={() => onNavigate(key)}
+            className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
+            style={{
+              backgroundColor: "#FFFFFF",
+              border: "1px solid #EDE7D9",
+              color: "#4C8577",
+            }}
+          >
+            <Icon size={16} />
+            {label}
+          </button>
+        ))}
+      </div>
 
-        {quickActions.map(
-          ({ key, label, icon: Icon }) => (
-            <button
-              key={key}
-              onClick={() => onNavigate(key)}
-              className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold"
-              style={{
-                backgroundColor: "#FFFFFF",
-                border: "1px solid #EDE7D9",
-                color: "#4C8577",
-              }}
-            >
-              <Icon size={16} />
-              {label}
-            </button>
-          )
-        )}
+      {refreshing && (
+        <p className="text-xs mb-3" style={{ color: "#A8B0AB" }}>
+          {S.dashboard.adminRefreshing}
+        </p>
+      )}
+      {error && stats && (
+        <p className="text-xs mb-3" style={{ color: "#C25B4A" }}>
+          {S.dashboard.adminLoadError}
+        </p>
+      )}
 
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 mb-6">
+        <Card title={S.dashboard.adminAttendanceTodayTitle}>
+          {!hasAttendance ? (
+            <p className="text-sm" style={{ color: "#A8B0AB" }}>
+              {S.dashboard.adminAttendanceEmpty}
+            </p>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
+                {attendanceItems.map((item) => (
+                  <div
+                    key={item.key}
+                    className="rounded-xl p-3"
+                    style={{ backgroundColor: "#FCFAF4" }}
+                  >
+                    <p className="text-lg font-bold" style={{ color: item.color }}>
+                      {item.value}
+                    </p>
+                    <p className="text-xs mt-0.5" style={{ color: "#7A8580" }}>
+                      {item.label}
+                    </p>
+                  </div>
+                ))}
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span style={{ color: "#4A5551" }}>{S.dashboard.adminAttendanceRate}</span>
+                <span className="font-bold" style={{ color: "#4C8577" }}>
+                  {S.dashboard.adminAttendanceRateValue(attendance.rate)}
+                </span>
+              </div>
+            </>
+          )}
+        </Card>
+
+        <Card title={S.dashboard.adminAttendanceChartTitle}>
+          {!hasWeek ? (
+            <p className="text-sm" style={{ color: "#A8B0AB" }}>
+              {S.dashboard.adminAttendanceChartEmpty}
+            </p>
+          ) : (
+            <div className="flex items-end justify-between gap-2 h-40">
+              {stats.attendanceLast7Days.map((day) => (
+                <div key={day.date} className="flex-1 flex flex-col items-center gap-2 h-full justify-end">
+                  <span className="text-[10px]" style={{ color: "#7A8580" }}>
+                    {day.total}
+                  </span>
+                  <div
+                    className="w-full rounded-t-lg"
+                    style={{
+                      height: `${Math.max(4, (day.total / maxDayTotal) * 100)}%`,
+                      backgroundColor: "#4C8577",
+                      opacity: day.total === 0 ? 0.25 : 1,
+                    }}
+                  />
+                  <span className="text-[10px]" style={{ color: "#A8B0AB" }}>
+                    {day.date.slice(5)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 mb-6">
-
         <Card title={S.dashboard.adminClassDistributionTitle}>
-
-          {classDistribution.length === 0 ? (
-            <p
-              className="text-sm"
-              style={{ color: "#A8B0AB" }}
-            >
+          {stats.children.byClass.length === 0 ? (
+            <p className="text-sm" style={{ color: "#A8B0AB" }}>
               {S.dashboard.adminNoClasses}
             </p>
           ) : (
             <div className="space-y-3">
-
-              {classDistribution.map((c) => (
-                <div key={c.classroom}>
-
+              {stats.children.byClass.map((c) => (
+                <div key={c.classID}>
                   <div
                     className="flex justify-between text-xs mb-1"
                     style={{ color: "#4A5551" }}
                   >
-                    <span>{c.classroom}</span>
-
-                    <span>
-                      {c.count}/{c.total}
-                    </span>
+                    <span>{c.className || c.classID}</span>
+                    <span>{S.dashboard.adminClassCountLabel(c.count)}</span>
                   </div>
-
-                  <div
-                    className="w-full h-2 rounded-full"
-                    style={{
-                      backgroundColor: "#F3EFE3",
-                    }}
-                  >
+                  <div className="w-full h-2 rounded-full" style={{ backgroundColor: "#F3EFE3" }}>
                     <div
                       className="h-2 rounded-full"
                       style={{
-                        width: `${Math.min(
-                          (c.count / c.total) * 100,
-                          100
-                        )}%`,
+                        width: `${Math.min((c.count / maxClassCount) * 100, 100)}%`,
                         backgroundColor: "#4C8577",
                       }}
                     />
                   </div>
-
                 </div>
               ))}
-
             </div>
           )}
-
         </Card>
 
-        <Card title={S.dashboard.adminTodayAbsencesTitle}>
-
-          <p
-            className="text-xs mb-3"
-            style={{ color: "#A8B0AB" }}
+        <Card title={S.dashboard.adminSessionsTitle}>
+          <div className="flex items-center justify-between text-sm py-2">
+            <span style={{ color: "#4A5551" }}>{S.dashboard.adminSessionsToday}</span>
+            <span className="font-bold" style={{ color: "#4C8577" }}>
+              {stats.sessions.today}
+            </span>
+          </div>
+          <div
+            className="flex items-center justify-between text-sm py-2"
+            style={{ borderTop: "1px solid #F3EFE3" }}
           >
-            {S.dashboard.adminTodayAbsencesHint}
-          </p>
-
-          <button
-            onClick={() => onNavigate("attendance")}
-            className="text-sm font-semibold"
-            style={{ color: "#4C8577" }}
-          >
-            {S.dashboard.adminGoToAttendance}
-          </button>
-
+            <span style={{ color: "#4A5551" }}>{S.dashboard.adminSessionsUpcoming}</span>
+            <span className="font-bold" style={{ color: "#6E8FB0" }}>
+              {stats.sessions.upcoming}
+            </span>
+          </div>
         </Card>
 
-        <Card title={S.dashboard.adminLatestNotesTitle}>
-
-          <button
-            onClick={() => onNavigate("notes")}
-            className="text-sm font-semibold"
-            style={{ color: "#4C8577" }}
+        <Card title={S.dashboard.adminNotesMessagesTitle}>
+          <div className="flex items-center justify-between text-sm py-2">
+            <span style={{ color: "#4A5551" }}>{S.dashboard.adminNotesCount}</span>
+            <span className="font-bold" style={{ color: "#4C8577" }}>
+              {stats.notes.total}
+            </span>
+          </div>
+          <div
+            className="flex items-center justify-between text-sm py-2"
+            style={{ borderTop: "1px solid #F3EFE3" }}
           >
-            {S.dashboard.adminViewAllNotes}
-          </button>
-
+            <span style={{ color: "#4A5551" }}>{S.dashboard.adminMessagesCount}</span>
+            <span className="font-bold" style={{ color: "#6E8FB0" }}>
+              {stats.messages.total}
+            </span>
+          </div>
+          <div
+            className="flex items-center justify-between text-sm py-2"
+            style={{ borderTop: "1px solid #F3EFE3" }}
+          >
+            <span style={{ color: "#4A5551" }}>{S.dashboard.adminUnreadMessagesCount}</span>
+            <span className="font-bold" style={{ color: "#C25B4A" }}>
+              {stats.messages.unread}
+            </span>
+          </div>
         </Card>
-
       </div>
 
       <Card title={S.dashboard.adminRecentActivityTitle}>
-
-        <ul className="space-y-3">
-
-          {recentActivity.map((a) => (
-            <li
-              key={a.id}
-              className="flex items-center justify-between text-sm py-2"
-              style={{
-                borderBottom:
-                  "1px solid #F3EFE3",
-              }}
-            >
-              <span style={{ color: "#4A5551" }}>
-                {a.text}
-              </span>
-
-              <span
-                className="text-xs shrink-0 mr-4"
-                style={{ color: "#A8B0AB" }}
+        {activity.length === 0 ? (
+          <p className="text-sm" style={{ color: "#A8B0AB" }}>
+            {S.dashboard.adminActivityEmpty}
+          </p>
+        ) : (
+          <ul className="space-y-3">
+            {activity.map((a, index) => (
+              <li
+                key={`${a.type}-${a.time}-${index}`}
+                className="flex items-center justify-between text-sm py-2"
+                style={{ borderBottom: "1px solid #F3EFE3" }}
               >
-                {a.time}
-              </span>
-            </li>
-          ))}
-
-        </ul>
-
+                <div>
+                  <span style={{ color: "#4A5551" }}>{a.text}</span>
+                  {a.actor && (
+                    <span className="text-xs mr-2" style={{ color: "#A8B0AB" }}>
+                      {S.dashboard.adminActivityActor(a.actor)}
+                    </span>
+                  )}
+                </div>
+                <span className="text-xs shrink-0 mr-4" style={{ color: "#A8B0AB" }}>
+                  {formatActivityTime(a.time)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </Card>
     </>
   );

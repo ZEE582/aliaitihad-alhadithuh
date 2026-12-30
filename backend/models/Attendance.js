@@ -33,10 +33,22 @@ const Attendance = sequelize.define('Attendance', {
       model: 'ClassRooms',
       key: 'classID'
     }
+  },
+  recordedByRole: {
+    type: DataTypes.ENUM('teacher', 'admin'),
+    allowNull: false,
+    defaultValue: 'teacher'
   }
 }, {
   timestamps: true,
-  tableName: 'Attendances'
+  tableName: 'Attendances',
+  indexes: [
+    {
+      unique: true,
+      fields: ['child_PersonID', 'AttendanceDate', 'recordedByRole'],
+      name: 'uq_att_child_date_role'
+    }
+  ]
 });
 
 module.exports = Attendance;

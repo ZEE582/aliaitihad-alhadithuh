@@ -1,6 +1,8 @@
 const express = require('express');
-const { Teacher, Person, User, Subject, Guardian, Child, Child_Guardian, Section, ClassRoom, sequelize } = require('../models');
+const { Op } = require('sequelize');
+const { Teacher, Person, User, Subject, Guardian, Child, Child_Guardian, Section, ClassRoom, classSession, sequelize } = require('../models');
 const { auth, authorize } = require('../middleware/auth');
+const workHoursService = require('../services/WorkHoursService');
 
 const router = express.Router();
 
@@ -77,7 +79,7 @@ router.get('/', auth, async (req, res, next) => {
       query.include.push({
         model: User,
         as: 'user',
-        attributes: ['id', 'fullName', 'email', 'phone', 'roleType']
+        attributes: ['id', 'fullName', 'email', 'phone', 'roleType', 'createdAt']
       });
     }
 
@@ -153,6 +155,155 @@ router.get('/:id', auth, async (req, res, next) => {
   } catch (error) {
     error.status = 500;
     error.publicMessage = 'Server error';
+    return next(error);
+  }
+});
+
+// Get weekly schedule for a teacher
+const WEEKDAY_KEYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+
+const ARABIC_DAY_NAMES = {
+  'الاحد': 'sunday',
+  'الاثنين': 'monday',
+  'الثلاثاء': 'tuesday',
+  'الاربعاء': 'wednesday',
+  'الخميس': 'thursday',
+  'الجمعة': 'friday',
+  'السبت': 'saturday'
+};
+
+function normalizeDayText(value) {
+  return String(value || '')
+    .replace(/[\u064B-\u0652\u0640]/g, '')
+    .replace(/[\u0622\u0623\u0625]/g, '\u0627')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function normalizeDayKey(value) {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim().toLowerCase();
+  if (WEEKDAY_KEYS.includes(raw)) return raw;
+  const normalized = normalizeDayText(raw);
+  if (ARABIC_DAY_NAMES[normalized]) return ARABIC_DAY_NAMES[normalized];
+  const withoutArticle = normalized.replace(/^ال/, '');
+  const english = withoutArticle.charAt(0).toUpperCase() + withoutArticle.slice(1);
+  if (WEEKDAY_KEYS.includes(english)) return english;
+  return null;
+}
+
+router.get('/:id/schedule', auth, async (req, res, next) => {
+  try {
+    const role = req.user.roleType;
+    const teacherId = Number(req.params.id);
+
+    if (role === 'parent') {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    if (role === 'teacher') {
+      const ownProfile = await Teacher.findOne({ where: { userId: req.user.id }, attributes: ['PersonID'] });
+      if (!ownProfile || Number(ownProfile.PersonID) !== teacherId) {
+        return res.status(403).json({ message: 'Not authorized' });
+      }
+    } else if (role !== 'admin' && role !== 'secretary') {
+      return res.status(403).json({ message: 'Not authorized' });
+    }
+
+    const teacher = await Teacher.findByPk(teacherId, {
+      include: [{ model: Person, as: 'person', attributes: ['PersonID', 'Name'] }]
+    });
+    if (!teacher) {
+      return res.status(404).json({ message: 'Teacher not found' });
+    }
+
+    const sessions = await classSession.findAll({
+      where: { teacher_PersonID: teacherId },
+      include: [
+        { model: Subject, as: 'subject', attributes: ['SubjectID', 'Subject_name'] },
+        { model: Section, as: 'section', attributes: ['section_id', 'SectionName'] }
+      ],
+      order: [['Date', 'ASC'], ['Period', 'ASC']]
+    });
+
+    const dayBuckets = {};
+    WEEKDAY_KEYS.forEach((key) => {
+      dayBuckets[key] = [];
+    });
+
+    const ignored = [];
+
+    for (const session of sessions) {
+      const resolved = workHoursService.resolveSessionPeriod(session.Period, session.Duration);
+
+      if (!resolved) {
+        ignored.push({ SessionID: session.SessionID, period: session.Period, reason: 'invalid_period' });
+        continue;
+      }
+
+      let dayKey = null;
+      if (session.Date) {
+        const raw = String(session.Date).slice(0, 10);
+        const match = raw.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (match) {
+          const date = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]));
+          if (!Number.isNaN(date.getTime())) {
+            dayKey = WEEKDAY_KEYS[date.getDay()];
+          }
+        } else {
+          const date = new Date(session.Date);
+          if (!Number.isNaN(date.getTime())) {
+            dayKey = WEEKDAY_KEYS[date.getDay()];
+          }
+        }
+      }
+      if (!dayKey && typeof session.day === 'string') {
+        dayKey = normalizeDayKey(session.day);
+      }
+      if (!dayKey) {
+        ignored.push({ SessionID: session.SessionID, period: session.Period, reason: 'invalid_day' });
+        continue;
+      }
+
+      const duration = session.Duration != null
+        ? Number(session.Duration)
+        : (resolved && resolved.start != null && resolved.end != null ? resolved.end - resolved.start : null);
+
+      dayBuckets[dayKey].push({
+        SessionID: session.SessionID,
+        date: session.Date || null,
+        period: session.Period,
+        startMinutes: resolved && resolved.start != null ? resolved.start : null,
+        endMinutes: resolved && resolved.end != null ? resolved.end : null,
+        durationMinutes: Number.isFinite(duration) ? duration : null,
+        subjectId: session.SubjectID || null,
+        subjectName: session.subject ? session.subject.Subject_name : null,
+        sectionId: session.section_id || null,
+        sectionName: session.section ? session.section.SectionName : null,
+        notes: session.Notes || null
+      });
+    }
+
+    Object.keys(dayBuckets).forEach((key) => {
+      dayBuckets[key].sort((a, b) => {
+        const aStart = a.startMinutes == null ? -1 : a.startMinutes;
+        const bStart = b.startMinutes == null ? -1 : b.startMinutes;
+        return aStart - bStart;
+      });
+    });
+
+    const workHours = await workHoursService.getWorkHours();
+
+    res.json({
+      teacherId,
+      teacherName: teacher.person ? teacher.person.Name : null,
+      workHours,
+      days: WEEKDAY_KEYS.map((key) => ({ day: key, sessions: dayBuckets[key] })),
+      ignored
+    });
+  } catch (error) {
+    error.status = 500;
+    error.publicMessage = 'Failed to fetch teacher schedule';
     return next(error);
   }
 });

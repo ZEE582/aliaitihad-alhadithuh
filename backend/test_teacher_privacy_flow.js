@@ -46,15 +46,22 @@ const assert = (condition, label) => {
   }
 };
 
+const http = require('http');
 const reqJson = (method, url, token) =>
-  fetch(url, {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {})
-    }
+  new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const req = http.request(
+      { hostname: u.hostname, port: u.port, path: u.pathname + u.search, method,
+        headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } },
+      (res) => {
+        let data = '';
+        res.on('data', (c) => (data += c));
+        res.on('end', () => resolve({ status: res.statusCode, json: async () => JSON.parse(data || '{}') }));
+      }
+    );
+    req.on('error', reject);
+    req.end();
   });
-
 async function run() {
   sequelize.options.logging = false;
   await sequelize.authenticate();

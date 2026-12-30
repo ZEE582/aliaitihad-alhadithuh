@@ -7,9 +7,12 @@ import {
   UserRound,
   CheckCircle2,
   Timer,
+  Paperclip,
+  Reply,
 } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
+import AttachmentModal from "../../components/AttachmentModal";
 
 import { useUser } from "../../context/UserContext";
 import { useChildren } from "../../context/ChildrenContext";
@@ -37,10 +40,9 @@ function getTeacherName(child) {
 
 function getParentName(child) {
   return (
-    child.parent ||
+    child.parent?.name ||
     child.parentName ||
     child.parent_name ||
-    child.parent?.name ||
     child.parent?.fullName ||
     S.messages.fallbackParent
   );
@@ -65,6 +67,8 @@ function ChatThread({
 
   const [sendNotice, setSendNotice] =
     useState(null);
+  const [replyTarget, setReplyTarget] = useState(null);
+  const [attachmentOwner, setAttachmentOwner] = useState(null);
 
   // ========================================
   // الرسائل حسب الدور
@@ -92,88 +96,27 @@ function ChatThread({
   // إرسال رسالة
   // ========================================
 
-  const handleSend = () => {
+  const handleSend = async () => {
     const cleanText = text.trim();
-
-    if (!cleanText) {
-      return;
-    }
-
-    const newMessage =
-      sendMessage({
+    if (!cleanText) return;
+    try {
+      await sendMessage({
         childId: child.id,
-        fromRole: currentRoleType,
-        fromName: currentName,
         text: cleanText,
+        ...(replyTarget ? { replyToMessageId: replyTarget.id } : {}),
       });
-
-    setText("");
-
-    // ======================================
-    // ولي الأمر أرسل خارج الوقت
-    // ======================================
-
-    if (
-      currentRoleType === "parent" &&
-      newMessage.pending
-    ) {
-      const visibleAt =
-        new Date(
-          newMessage.visibleAt
-        );
-
-      const time =
-        visibleAt.toLocaleTimeString(
-          "ar-EG",
-          {
-            hour: "2-digit",
-            minute: "2-digit",
-          }
-        );
-
-      setSendNotice({
-        type: "pending",
-        text: S.messages.sendNoticePending({ teacherName: otherPersonName, time }),
-      });
-
-      setTimeout(() => {
-        setSendNotice(null);
-      }, 7000);
-
-      return;
-    }
-
-    // ======================================
-    // ولي الأمر أرسل ضمن الوقت
-    // ======================================
-
-    if (
-      currentRoleType === "parent"
-    ) {
+      setText("");
+      setReplyTarget(null);
       setSendNotice({
         type: "success",
-        text: S.messages.sendNoticeParentSuccess({ teacherName: otherPersonName }),
+        text: currentRoleType === "parent"
+          ? S.messages.sendNoticeParentSuccess({ teacherName: otherPersonName })
+          : S.messages.sendNoticeTeacherSuccess({ parentName: otherPersonName }),
       });
-
-      setTimeout(() => {
-        setSendNotice(null);
-      }, 3500);
-
-      return;
+    } catch (err) {
+      setSendNotice({ type: "error", text: err.message });
     }
-
-    // ======================================
-    // المعلم أرسل لولي الأمر
-    // ======================================
-
-    setSendNotice({
-      type: "success",
-      text: S.messages.sendNoticeTeacherSuccess({ parentName: otherPersonName }),
-    });
-
-    setTimeout(() => {
-      setSendNotice(null);
-    }, 3500);
+    setTimeout(() => setSendNotice(null), 3500);
   };
 
   // ========================================
@@ -242,33 +185,6 @@ function ChatThread({
             </p>
           </div>
         </div>
-
-        {/* ==================================
-            وقت التواصل لولي الأمر فقط
-        ================================== */}
-
-        {isParent && (
-          <div
-            className="flex items-center gap-2 mt-3 rounded-xl px-3 py-2"
-            style={{
-              backgroundColor:
-                "#F3F8F5",
-              border:
-                "1px solid #DCEBE5",
-              color: "#4C8577",
-            }}
-          >
-            <Clock size={13} />
-
-            <span className="text-[11px] font-medium">
-              {S.messages.contactTimeLabel}
-              {" "}
-              <strong>
-                {S.messages.contactTimeValue}
-              </strong>
-            </span>
-          </div>
-        )}
 
         {/* ==================================
             تنبيه للمعلم
@@ -389,12 +305,9 @@ function ChatThread({
         ================================== */}
 
         {thread.map((m) => {
-          const isMine =
-            m.fromRole ===
-            currentRoleType;
+          const isMine = m.fromRole === "self";
 
-          const isPending =
-            m.pending === true;
+          const isPending = false;
 
           return (
             <div
@@ -445,22 +358,51 @@ function ChatThread({
                   </p>
                 )}
 
+                {m.replyToMessageId && (() => {
+                  const parentMsg = thread.find((item) => item.id === m.replyToMessageId);
+                  return parentMsg ? (
+                    <div
+                      className="text-[11px] mb-1.5 px-2.5 py-1 rounded-lg truncate"
+                      style={{ backgroundColor: isMine ? "#FFFFFF20" : "#F0ECE2", opacity: 0.9 }}
+                    >
+                      ردًا على: {parentMsg.text}
+                    </div>
+                  ) : null;
+                })()}
+
                 {/* نص الرسالة */}
 
                 <p className="text-sm leading-6">
                   {m.text}
                 </p>
 
-                {/* الاسم والوقت */}
+                {/* الاسم والوقت + رد ومرفقات */}
 
-                <p
-                  className="text-[10px] mt-1"
-                  style={{
-                    opacity: 0.7,
-                  }}
-                >
-                  {m.fromName} · {m.date}
-                </p>
+                <div className="flex items-center justify-between gap-3 mt-1.5">
+                  <p className="text-[10px]" style={{ opacity: 0.7 }}>
+                    {m.fromName} · {m.date}
+                  </p>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setReplyTarget(m)}
+                      className="inline-flex items-center gap-1 text-[10px] hover:opacity-100"
+                      style={{ opacity: 0.85 }}
+                    >
+                      <Reply size={11} />
+                      رد
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setAttachmentOwner({ messageId: m.id, canUpload: isMine })}
+                      className="inline-flex items-center gap-1 text-[10px] hover:opacity-100"
+                      style={{ opacity: 0.85 }}
+                    >
+                      <Paperclip size={11} />
+                      مرفقات
+                    </button>
+                  </div>
+                </div>
 
                 {/* رسالة مؤجلة */}
 
@@ -484,6 +426,18 @@ function ChatThread({
           );
         })}
       </div>
+
+      {replyTarget && (
+        <div
+          className="px-5 py-2 flex items-center justify-between gap-2 text-xs"
+          style={{ backgroundColor: "#F4F8F7", borderTop: "1px solid #E2ECE8", color: "#4A5551" }}
+        >
+          <span className="truncate">الرد على: {replyTarget.text}</span>
+          <button type="button" onClick={() => setReplyTarget(null)} aria-label="إلغاء الرد">
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {/* ==================================
           Input
@@ -542,6 +496,13 @@ function ChatThread({
           />
         </button>
       </div>
+      {attachmentOwner && (
+        <AttachmentModal
+          owner={attachmentOwner}
+          title="مرفقات الرسالة"
+          onClose={() => setAttachmentOwner(null)}
+        />
+      )}
     </div>
   );
 }
@@ -562,18 +523,17 @@ function AnnouncementModal({
   const [text, setText] =
     useState("");
 
-  const handleSend = () => {
+  const handleSend = async () => {
     if (!text.trim()) {
       return;
     }
 
-    sendAnnouncement({
-      childIds,
-      fromName,
-      text: text.trim(),
-    });
-
-    onClose();
+    try {
+      await sendAnnouncement({ childIds, fromName, text: text.trim() });
+      onClose();
+    } catch (err) {
+      // Keep the dialog open: the context reports the exact server failure.
+    }
   };
 
   return (
@@ -705,21 +665,8 @@ export default function MessagesPage({
   // الأطفال حسب الدور
   // ========================================
 
-  const relevantChildren =
-    user.roleType === "teacher"
-      ? childrenList.filter(
-          (c) =>
-            c.classroom ===
-            user.classroom
-        )
-      : user.roleType === "parent"
-      ? childrenList
-      : childrenList.filter(
-          (c) =>
-            user.childIds?.includes(
-              c.id
-            )
-        );
+  // GET /children is already scoped server-side for every role.
+  const relevantChildren = childrenList;
 
   const [
     selectedChildId,
@@ -735,11 +682,7 @@ export default function MessagesPage({
   ] = useState(false);
 
   const selectedChild =
-    relevantChildren.find(
-      (c) =>
-        c.id ===
-        selectedChildId
-    );
+    relevantChildren.find((c) => c.id === selectedChildId) || relevantChildren[0] || null;
 
   // ========================================
   // لا يوجد أطفال
@@ -786,9 +729,7 @@ export default function MessagesPage({
   // واجهة ولي الأمر
   // ========================================
 
-  if (
-    user.roleType === "parent"
-  ) {
+  if (user.roleType === "parent") {
     return (
       <DashboardLayout
         activePage="messages"
@@ -796,29 +737,45 @@ export default function MessagesPage({
         onLogout={onLogout}
         pageTitle={S.messages.pageTitle}
       >
+        <div className="flex justify-end mb-3">
+          <button type="button" onClick={() => onNavigate?.("admin-messages")}
+            className="rounded-xl border border-[#4C8577] text-[#4C8577] px-4 py-2 text-xs font-semibold">
+            رسائل الإدارة
+          </button>
+        </div>
+        {relevantChildren.length > 1 && (
+          <div className="flex flex-wrap gap-2 mb-4">
+            {relevantChildren.map((child) => {
+              const active = (selectedChild?.id === child.id);
+              return (
+                <button
+                  key={child.id}
+                  type="button"
+                  onClick={() => setSelectedChildId(child.id)}
+                  className="rounded-xl px-4 py-2 text-xs font-semibold transition"
+                  style={{
+                    backgroundColor: active ? "#4C8577" : "#FFFFFF",
+                    color: active ? "#FBF7EF" : "#4A5551",
+                    border: "1px solid #EDE7D9",
+                  }}
+                >
+                  {child.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div
           className="rounded-2xl overflow-hidden"
-          style={{
-            backgroundColor:
-              "#FFFFFF",
-
-            border:
-              "1px solid #EDE7D9",
-
-            height: "70vh",
-          }}
+          style={{ backgroundColor: "#FFFFFF", border: "1px solid #EDE7D9", height: "70vh" }}
         >
-          <ChatThread
-            child={
-              relevantChildren[0]
-            }
-
-            currentRoleType="parent"
-
-            currentName={
-              user.fullName || user.username
-            }
-          />
+          {selectedChild && (
+            <ChatThread
+              child={selectedChild}
+              currentRoleType="parent"
+              currentName={user.fullName || user.username}
+            />
+          )}
         </div>
       </DashboardLayout>
     );
@@ -1009,7 +966,7 @@ export default function MessagesPage({
                 selectedChild
               }
 
-              currentRoleType="teacher"
+              currentRoleType={user.roleType}
 
               currentName={
                 user?.fullName || user?.username

@@ -84,11 +84,14 @@ app.use('/api/classes', require('./routes/classes'));
 app.use('/api/sections', require('./routes/sections'));
 app.use('/api/subjects', require('./routes/subjects'));
 app.use('/api/sessions', require('./routes/sessions'));
+app.use('/api/settings', require('./routes/settings'));
 app.use('/api/attendance', require('./routes/attendance'));
 app.use('/api/notes', require('./routes/notes'));
 app.use('/api/messages', require('./routes/messages'));
 app.use('/api/reports', require('./routes/reports'));
 app.use('/api/upload', require('./routes/upload'));
+app.use('/api/dashboard', require('./routes/dashboard'));
+app.use('/api/notifications', require('./routes/notifications'));
 
 // Health Check
 app.get('/api/health', (req, res) => {

@@ -4,8 +4,15 @@
   "description": "Backend API for Aliaitihad Kindergarten Management System",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "nodemon server.js"
+    "start": "node rebuild/server.js",
+    "dev": "nodemon rebuild/server.js",
+    "start:legacy": "node server.js",
+    "db:rebuild": "node rebuild/cli.js init",
+    "db:schema": "node rebuild/cli.js schema",
+    "test:rebuild": "node --test rebuild/test/*.test.js",
+    "test:mysql": "node --test rebuild/test/mysql-compat.test.js",
+    "start:rebuild": "node rebuild/server.js",
+    "db:bootstrap": "node rebuild/cli.js bootstrap"
   },
   "keywords": [
     "kindergarten",

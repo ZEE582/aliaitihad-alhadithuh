@@ -1,207 +1,69 @@
 import { createContext, useContext, useState, useEffect, useCallback } from "react";
-import { api } from "../services/api";
+import { api, getAuthToken } from "../services/api";
 import { useToast } from "./ToastContext";
 import { useUser } from "./UserContext";
-import { strings as S } from "../constants/strings";
 
 const ClassesContext = createContext(null);
-
-const teacherName = (teacher) => {
-  if (!teacher) return "";
-  if (teacher.person?.Name) return teacher.person.Name;
-  return [teacher.F_name, teacher.S_name, teacher.Th_name, teacher.L_name]
-    .filter(Boolean)
-    .join(" ");
-};
-
-const normalizeClass = (item) => ({
-  ...item,
-  id: item.classID,
-  classID: item.classID,
-  name: item.className,
+const normalize = (row) => ({
+  ...row, id: row.classId, classID: row.classId, name: row.className,
+  section_id: row.classId, SectionName: row.className, className: row.className,
+  Level: row.level, Capacity: row.capacity,
 });
-
-const normalizeSection = (item) => ({
-  ...item,
-  id: item.section_id,
-  name: item.SectionName,
-  nameLevel: item.Name_level,
-  level: item.Level,
-  capacity: item.Capacity,
-  classID: item.classID,
-  className: item.classRoom?.className || "",
-  teacherId: item.assigned_teacher_id,
-  teacherName: teacherName(item.assignedTeacher),
-  childCount: Array.isArray(item.children) ? item.children.length : 0,
-});
-
-const getErrorMessage = (err, fallback) => {
-  if (err?.status === 403) return S.context.classes.error403;
-  if (err?.status === 404) return S.context.classes.error404;
-  if (err?.status === 409) return err?.message || fallback;
-  const message = err?.message?.toLowerCase() || "";
-  if (message.includes("network") || message.includes("fetch")) {
-    return S.context.classes.errorNetwork;
-  }
-  return err?.message || fallback;
-};
 
 export function ClassesProvider({ children }) {
   const [classesList, setClassesList] = useState([]);
-  const [sectionsList, setSectionsList] = useState([]);
   const [loading, setLoading] = useState(false);
-
-  const { showSuccess, showError } = useToast();
   const { user } = useUser();
+  const { showSuccess, showError } = useToast();
 
-  const roleType = user?.roleType;
-  const canRead = roleType === "admin" || roleType === "secretary" || roleType === "teacher";
-
-  const fetchAll = useCallback(async () => {
-    const token = localStorage.getItem("auth_token");
-    if (!token || !canRead) return;
-
+  const refresh = useCallback(async () => {
+    if (!getAuthToken()) return;
     setLoading(true);
     try {
-      const [classes, sections] = await Promise.all([
-        api.get("/classes"),
-        api.get("/sections"),
-      ]);
+      const rows = await api.get("/classes");
+      setClassesList(Array.isArray(rows) ? rows.map(normalize) : []);
+    } catch (err) { showError(err.message); }
+    finally { setLoading(false); }
+  }, [showError]);
+  useEffect(() => { refresh(); }, [refresh]);
 
-      if (Array.isArray(classes)) {
-        setClassesList(classes.map(normalizeClass));
-      }
-      if (Array.isArray(sections)) {
-        setSectionsList(sections.map(normalizeSection));
-      }
-    } catch (err) {
-      console.error("API Fetch Classes/Sections Error:", err);
-      showError(getErrorMessage(err, S.context.classes.fetchFailed));
-    } finally {
-      setLoading(false);
-    }
-  }, [canRead, showError]);
-
-  useEffect(() => {
-    fetchAll();
-  }, [fetchAll]);
-
-  const addClass = async (formData) => {
+  const write = async (request, message) => {
     try {
-      await api.post("/classes", { className: formData.name });
-      await fetchAll();
-      showSuccess(S.context.classes.saveSuccess);
-      return { success: true };
+      const data = await request();
+      await refresh();
+      showSuccess(message);
+      return { success: true, data };
     } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.saveFailed);
-      showError(msg);
-      return { error: msg };
+      showError(err.message);
+      return { error: err.message };
     }
   };
+  const payload = (form) => ({
+    className: (form.name || form.className || form.SectionName || "").trim(),
+    academicYearId: Number(form.academicYearId),
+    level: form.level || form.Level,
+    capacity: Number(form.capacity || form.Capacity),
+  });
+  const addClass = (form) => write(() => api.post("/classes", payload(form)), "تم حفظ الصف");
+  const updateClass = (id, form) => write(() => api.put(`/classes/${id}`, payload(form)), "تم تحديث الصف");
+  const deleteClass = (id) => write(() => api.put(`/classes/${id}/status`, { status: "Inactive" }), "تم أرشفة الصف");
+  // A legacy "section" is a Class in the unified schema, never a second object.
+  const addSection = addClass;
+  const updateSection = updateClass;
+  const deleteSection = deleteClass;
+  const placeChild = (childId, classId) => write(() =>
+    api.post(`/children/${childId}/enrollment`, {
+      classId: Number(classId), enrollmentDate: new Date().toISOString().slice(0, 10), transfer: true
+    }), "تم توزيع الطفل");
 
-  const updateClass = async (id, formData) => {
-    try {
-      await api.put(`/classes/${id}`, { className: formData.name });
-      await fetchAll();
-      showSuccess(S.context.classes.saveSuccess);
-      return { success: true };
-    } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.saveFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const deleteClass = async (id) => {
-    try {
-      await api.delete(`/classes/${id}`);
-      await fetchAll();
-      showSuccess(S.context.classes.deleteSuccess);
-      return { success: true };
-    } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.deleteFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const addSection = async (formData) => {
-    try {
-      await api.post("/sections", formData);
-      await fetchAll();
-      showSuccess(S.context.classes.saveSuccess);
-      return { success: true };
-    } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.saveFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const updateSection = async (id, formData) => {
-    try {
-      await api.put(`/sections/${id}`, formData);
-      await fetchAll();
-      showSuccess(S.context.classes.saveSuccess);
-      return { success: true };
-    } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.saveFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const deleteSection = async (id) => {
-    try {
-      await api.delete(`/sections/${id}`);
-      await fetchAll();
-      showSuccess(S.context.classes.deleteSuccess);
-      return { success: true };
-    } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.deleteFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  const placeChild = async (childId, sectionId) => {
-    try {
-      await api.put(`/children/${childId}/placement`, {
-        section_id: sectionId === "" || sectionId === undefined ? null : Number(sectionId),
-      });
-      await fetchAll();
-      showSuccess(S.context.classes.placeSuccess);
-      return { success: true };
-    } catch (err) {
-      const msg = getErrorMessage(err, S.context.classes.placeFailed);
-      showError(msg);
-      return { error: msg };
-    }
-  };
-
-  return (
-    <ClassesContext.Provider
-      value={{
-        classesList,
-        sectionsList,
-        loading,
-        refresh: fetchAll,
-        addClass,
-        updateClass,
-        deleteClass,
-        addSection,
-        updateSection,
-        deleteSection,
-        placeChild,
-      }}
-    >
-      {children}
-    </ClassesContext.Provider>
-  );
+  return <ClassesContext.Provider value={{
+    classesList, sectionsList: classesList, loading, refresh,
+    addClass, updateClass, deleteClass, addSection, updateSection, deleteSection, placeChild,
+    canManage: ["admin", "secretary"].includes(user?.roleType),
+  }}>{children}</ClassesContext.Provider>;
 }
-
 export function useClasses() {
-  const ctx = useContext(ClassesContext);
-  if (!ctx) throw new Error("useClasses لازم تستخدم جوا ClassesProvider");
-  return ctx;
+  const value = useContext(ClassesContext);
+  if (!value) throw new Error("ClassesProvider is required");
+  return value;
 }

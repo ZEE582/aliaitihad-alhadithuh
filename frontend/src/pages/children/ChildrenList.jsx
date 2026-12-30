@@ -41,7 +41,9 @@ export default function ChildrenList({ onNavigate, onOpenChild, onLogout }) {
   } = useChildren();
 
   const { user } = useUser();
-  const isSecretary = user?.roleType === "secretary";
+  const canEditChildren =
+    user?.roleType === "admin" ||
+    user?.roleType === "secretary";
 
   const [search, setSearch] = useState("");
   const [formOpen, setFormOpen] = useState(false);
@@ -79,9 +81,10 @@ export default function ChildrenList({ onNavigate, onOpenChild, onLogout }) {
     setDeleteTarget(childId);
   };
 
-  const confirmDelete = () => {
+  const confirmDelete = async () => {
     if (deleteTarget) {
-      deleteChild(deleteTarget);
+      const result = await deleteChild(deleteTarget);
+      if (result.error) return;
     }
 
     setDeleteTarget(null);
@@ -129,7 +132,7 @@ export default function ChildrenList({ onNavigate, onOpenChild, onLogout }) {
           {S.reports.printButton}
         </button>
 
-        {!isSecretary && (
+        {canEditChildren && (
           <button
             onClick={handleAddClick}
             className="flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white shrink-0"
@@ -231,7 +234,7 @@ export default function ChildrenList({ onNavigate, onOpenChild, onLogout }) {
                   className="px-5 py-3"
                   style={{ color: "#4A5551" }}
                 >
-                  {child.parent}
+                   {child.parent?.name || "—"}
                 </td>
 
                 <td className="px-5 py-3">
@@ -250,7 +253,7 @@ export default function ChildrenList({ onNavigate, onOpenChild, onLogout }) {
                       <Eye size={16} />
                     </button>
 
-                    {!isSecretary && (
+                    {canEditChildren && (
                       <>
                         <button
                           onClick={() => handleEditClick(child)}

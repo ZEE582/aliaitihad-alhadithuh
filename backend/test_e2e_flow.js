@@ -2,11 +2,9 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const REPO_DB = path.join(__dirname, '..', 'database.sqlite');
 const BACKUP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'e2e-test-'));
-const BACKUP_DB = path.join(BACKUP_DIR, 'database.sqlite');
-const dbExisted = fs.existsSync(REPO_DB);
-if (dbExisted) fs.copyFileSync(REPO_DB, BACKUP_DB);
+const REPO_DB = path.join(BACKUP_DIR, 'isolated.sqlite');
+process.env.LEGACY_TEST_SQLITE_STORAGE = REPO_DB;
 
 process.env.NODE_ENV = 'development';
 process.env.DB_HOST = '127.0.0.1';
@@ -229,8 +227,7 @@ run()
     try {
       fs.rmSync(`${REPO_DB}-wal`, { force: true });
       fs.rmSync(`${REPO_DB}-shm`, { force: true });
-      if (dbExisted) fs.copyFileSync(BACKUP_DB, REPO_DB);
-      else fs.rmSync(REPO_DB, { force: true });
+      fs.rmSync(REPO_DB, { force: true });
       fs.rmSync(BACKUP_DIR, { recursive: true, force: true });
     } catch (e) {
       console.error('CLEANUP ERROR:', e.message);

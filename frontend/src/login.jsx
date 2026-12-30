@@ -3,15 +3,17 @@ import { useState } from "react";
 import { Eye, EyeOff, Mail, Lock, ArrowRight } from "lucide-react";
 import RegistrationForm from "./pages/registration-requests/RegistrationForm";
 import { useUser } from "./context/UserContext";
+import Tracking from "./rebuild/Tracking";
+import { REBUILD } from "./rebuild/permissions";
 
 export default function LoginPage() {
   const { loginWithCredentials } = useUser();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [remember, setRemember] = useState(true);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [tracking, setTracking] = useState(false);
 
   // هل المستخدم داخل على استمارة ولي الأمر الجديد？
   const [showRegistrationForm, setShowRegistrationForm] =
@@ -40,6 +42,7 @@ export default function LoginPage() {
   // ولي أمر جديد → استمارة طلب التسجيل
   // ==========================================
 
+  if (tracking) return <Tracking onBack={() => setTracking(false)} />;
   if (showRegistrationForm) {
     return (
       <RegistrationForm
@@ -59,6 +62,7 @@ export default function LoginPage() {
       style={{ backgroundColor: "#FBF7EF" }}
     >
       <div className="w-full max-w-sm">
+        {REBUILD && <button type="button" onClick={() => setTracking(true)} className="text-sm mb-4 underline" style={{ color: "#4C8577" }}>متابعة طلب تسجيل سابق</button>}
 
         {/* ==========================================
             الشعار
@@ -245,29 +249,6 @@ export default function LoginPage() {
               {error}
             </div>
           )}
-
-          {/* ==========================================
-              تذكرني
-          ========================================== */}
-
-          <label
-            className="flex items-center gap-2 text-sm cursor-pointer select-none"
-            style={{ color: "#5B655F" }}
-          >
-            <input
-              type="checkbox"
-              checked={remember}
-              onChange={(e) =>
-                setRemember(e.target.checked)
-              }
-              className="w-4 h-4 rounded"
-              style={{
-                accentColor: "#4C8577",
-              }}
-            />
-
-            {S.login.rememberMe}
-          </label>
 
           {/* ==========================================
               تسجيل الدخول

@@ -2,9 +2,30 @@ const express = require('express');
 const { Report, Child, ClassRoom, User, Guardian, Child_Guardian, Teacher, Section } = require('../models');
 const { assertCanAccessChild } = require('../utils/access');
 const { auth, authorize } = require('../middleware/auth');
+const notificationService = require('../services/NotificationService');
 const { Op } = require('sequelize');
 
 const router = express.Router();
+
+async function getParentUserIdOfChild(childId) {
+  try {
+    const links = await Child_Guardian.findAll({
+      where: { child_PersonID: childId },
+      attributes: ['GID']
+    });
+    const gids = links.map((link) => link.GID);
+    if (gids.length === 0) return null;
+
+    const guardians = await Guardian.findAll({
+      where: { GID: { [Op.in]: gids } },
+      attributes: ['userId']
+    });
+    const parent = guardians.find((g) => g.userId != null);
+    return parent ? parent.userId : null;
+  } catch (error) {
+    return null;
+  }
+}
 
 // Get all reports
 router.get('/', auth, async (req, res, next) => {
@@ -170,6 +191,18 @@ router.post('/', auth, authorize('admin', 'teacher'), async (req, res, next) => 
         }
       ]
     });
+
+    if (req.body.childId != null) {
+      const parentUserId = await getParentUserIdOfChild(req.body.childId);
+      if (parentUserId) {
+        await notificationService.create(parentUserId, {
+          type: 'report_created',
+          title: 'تقرير جديد',
+          body: `تم إضافة تقرير جديد للطفل`,
+          link: 'reports'
+        });
+      }
+    }
 
     res.status(201).json(newReport);
   } catch (error) {

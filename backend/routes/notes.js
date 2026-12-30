@@ -1,6 +1,7 @@
 const express = require('express');
 const { Note, User, Child, Guardian, Child_Guardian, Teacher, Section } = require('../models');
 const { auth } = require('../middleware/auth');
+const notificationService = require('../services/NotificationService');
 const { Op } = require('sequelize');
 
 const router = express.Router();
@@ -225,6 +226,13 @@ router.post('/', auth, async (req, res, next) => {
       SenderID: req.user.id,
       ReceiverID: resolved.receiverId,
       NoteDate: NoteDate || new Date()
+    });
+
+    await notificationService.create(resolved.receiverId, {
+      type: 'note',
+      title: 'ملاحظة جديدة',
+      body: String(textValue).trim().slice(0, 120),
+      link: 'notes'
     });
 
     const newNote = await Note.findByPk(noteRecord.NoteID, {

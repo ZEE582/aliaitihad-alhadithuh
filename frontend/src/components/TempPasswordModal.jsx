@@ -63,7 +63,7 @@ body{margin:24px;}
 <div class="row"><span class="label">اسم المستخدم:</span> ${username}</div>
 <div class="row"><span class="label">كلمة المرور المؤقتة:</span> <span class="code">${tempPassword}</span></div>
 <div class="warn">يجب تغيير كلمة المرور عند أول دخول</div>
-<script>window.onload=function(){setTimeout(function(){window.print();setTimeout(function(){window.close();},250)},100);};<\/script>
+<script>window.onload=function(){setTimeout(function(){window.print();setTimeout(function(){window.close();},250)},100);};</script>
 </body>
 </html>`;
       printWindow.document.write(content);

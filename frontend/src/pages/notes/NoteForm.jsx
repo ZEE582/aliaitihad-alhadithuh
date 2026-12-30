@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 import { useChildren } from "../../context/ChildrenContext";
 import { strings as S } from "../../constants/strings";
+import { api } from "../../services/api";
 
 const noteTypes = S.noteForm.formTypes;
 
@@ -32,7 +33,14 @@ export default function NoteForm({
     childName: defaultChild,
     type: initialData?.type || noteTypes[0],
     text: initialData?.text || "",
+    receiverUserId: "",
   });
+  const [contacts, setContacts] = useState([]);
+  useEffect(() => {
+    let active = true;
+    api.get("/contacts").then((rows) => { if (active) setContacts(Array.isArray(rows) ? rows : []); }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   const handleChange = (field) => (e) => {
     setForm((prev) => ({
@@ -44,7 +52,7 @@ export default function NoteForm({
   const handleSubmit = (e) => {
     e.preventDefault();
 
-    if (!form.childName || !form.text.trim()) {
+    if (!form.childId || !form.receiverUserId || !form.text.trim()) {
       return;
     }
     onSave && onSave(form);
@@ -145,6 +153,13 @@ export default function NoteForm({
           </div>
 
           {/* Type */}
+          <label className="block text-sm font-medium">المستلم *
+            <select required value={form.receiverUserId} onChange={handleChange("receiverUserId")}
+              className="block w-full rounded-xl py-2.5 px-3 mt-1 border border-[#E2DCCC]">
+              <option value="">اختر المستلم</option>
+              {contacts.map((contact) => <option key={contact.userId} value={contact.userId}>{contact.fullName}</option>)}
+            </select>
+          </label>
           <div>
             <label
               className="block text-sm font-medium mb-1.5"

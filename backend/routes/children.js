@@ -35,8 +35,8 @@ router.get('/:id', auth, async (req, res, next) => {
   }
 });
 
-// Create new child (admin and teacher only)
-router.post('/', auth, authorize('admin', 'teacher'), async (req, res) => {
+// Create new child (admin and secretary only)
+router.post('/', auth, authorize('admin', 'secretary'), async (req, res) => {
   try {
     const child = await childService.createChild(req.body);
     res.status(201).json(child);
@@ -45,8 +45,8 @@ router.post('/', auth, authorize('admin', 'teacher'), async (req, res) => {
   }
 });
 
-// Update child (admin and teacher only)
-router.put('/:id', auth, authorize('admin', 'teacher'), async (req, res, next) => {
+// Update child (admin and secretary only)
+router.put('/:id', auth, authorize('admin', 'secretary'), async (req, res, next) => {
   try {
     await assertCanAccessChild(req.user, req.params.id);
     const child = await childService.updateChild(req.params.id, req.body, req.user.roleType, req.user.id);
@@ -161,8 +161,8 @@ router.get('/:id/health', auth, async (req, res, next) => {
   }
 });
 
-// PUT /api/children/:id/health - Save or update child health record
-router.put('/:id/health', auth, authorize('admin', 'teacher'), async (req, res, next) => {
+// PUT /api/children/:id/health - Save or update child health record (admin and secretary only)
+router.put('/:id/health', auth, authorize('admin', 'secretary'), async (req, res, next) => {
   try {
     const childId = req.params.id;
     await assertCanAccessChild(req.user, childId);

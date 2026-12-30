@@ -1,22 +1,26 @@
 import { useState, useEffect } from "react";
-import { Search, Plus, Pencil, Eye, Trash2, Phone, BookOpen, School, Printer } from "lucide-react";
+import { Search, Plus, Pencil, Eye, Trash2, Phone, BookOpen, School, Printer, CalendarClock } from "lucide-react";
 
 import DashboardLayout from "../../layouts/DashboardLayout";
 import TeacherForm from "./TeacherForm";
+import TeacherScheduleModal from "./TeacherScheduleModal";
 import DetailsModal from "../../components/DetailsModal";
 import ConfirmModal from "../../components/ConfirmModal";
 import { useTeachers } from "../../context/TeachersContext";
 import { useUser } from "../../context/UserContext";
 import { strings as S } from "../../constants/strings";
+import { formatJoinDate } from "../../utils/dates";
 
 export default function TeachersList({ onNavigate, onLogout }) {
   const { teachersList, refreshTeachers, updateTeacher, deleteTeacher } = useTeachers();
   const { user } = useUser();
   const isAdmin = user?.roleType === "admin";
+  const isParent = user?.roleType === "parent";
 
   const [search, setSearch] = useState("");
   const [editingTeacher, setEditingTeacher] = useState(null);
   const [viewingTeacher, setViewingTeacher] = useState(null);
+  const [scheduleTeacher, setScheduleTeacher] = useState(null);
   const [deleteTarget, setDeleteTarget] = useState(null);
 
   useEffect(() => {
@@ -39,13 +43,14 @@ export default function TeachersList({ onNavigate, onLogout }) {
 
   const handleSave = async (formData) => {
     if (!editingTeacher) return;
-    await updateTeacher(editingTeacher.PersonID, formData);
-    setEditingTeacher(null);
+    const result = await updateTeacher(editingTeacher.PersonID, formData);
+    if (result.success) setEditingTeacher(null);
   };
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await deleteTeacher(deleteTarget);
+      const result = await deleteTeacher(deleteTarget);
+      if (result.error) return;
     }
     setDeleteTarget(null);
   };
@@ -178,6 +183,17 @@ export default function TeachersList({ onNavigate, onLogout }) {
                         <Eye size={16} />
                       </button>
 
+                      {!isParent && (
+                        <button
+                          onClick={() => setScheduleTeacher(teacher)}
+                          className="p-1.5 rounded-lg hover:opacity-70"
+                          style={{ color: "#4C8577" }}
+                          title={S.teachers.viewScheduleTitle}
+                        >
+                          <CalendarClock size={16} />
+                        </button>
+                      )}
+
                       {isAdmin && (
                         <>
                           <button
@@ -260,8 +276,19 @@ export default function TeachersList({ onNavigate, onLogout }) {
               label: S.teachers.detailsFieldTNumberLabel,
               value: viewingTeacher.tNumber || S.teachers.detailsValueFallback,
             },
+            {
+              label: S.teachers.detailsFieldJoinDateLabel,
+              value: formatJoinDate(viewingTeacher.joinDate),
+            },
           ]}
           onClose={() => setViewingTeacher(null)}
+        />
+      )}
+
+      {scheduleTeacher && (
+        <TeacherScheduleModal
+          teacher={scheduleTeacher}
+          onClose={() => setScheduleTeacher(null)}
         />
       )}
 

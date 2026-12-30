@@ -1,32 +1,33 @@
 import { strings as S } from "../constants/strings";
 import { useState } from "react";
-import { Bell, Search, LogOut, UserCircle } from "lucide-react";
+import { Bell, LogOut, UserCircle } from "lucide-react";
 import { useUser } from "../context/UserContext";
-import { useMessages } from "../context/MessagesContext";
-import { useChildren } from "../context/ChildrenContext";
+import { useNotifications } from "../context/NotificationsContext";
+import { useToast } from "../context/ToastContext";
+import { formatShortDate, formatClock } from "../utils/dates";
+
+const formatNotificationDate = (value) => {
+  const date = value ? new Date(value) : new Date();
+  if (Number.isNaN(date.getTime())) return "";
+  return `${formatShortDate(date)} ${formatClock(date)}`;
+};
 
 export default function Navbar({ title = S.common.dashboard, onNavigate, onLogout }) {
-  const { user } = useUser();
-  const { messages, markAsRead } = useMessages();
-  const { childrenList } = useChildren();
+  const { user, switchRole } = useUser();
+  const { notifications, unreadCount, markAsRead, markAllAsRead } = useNotifications();
+  const { showError } = useToast();
   const [notifOpen, setNotifOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const myChildIds =
-    user.roleType === "teacher"
-      ? childrenList.filter((c) => c.classroom === user.classroom).map((c) => c.id)
-      : user.roleType === "parent"
-      ? childrenList.map((c) => c.id)
-      : [];
+  const list = notifications.slice(0, 20);
 
-  const oppositeRole = user.roleType === "teacher" ? "parent" : "teacher";
-
-  const relevantNotifications = messages
-    .filter((m) => myChildIds.includes(m.childId) && m.fromRole === oppositeRole && !m.read)
-    .slice(-8)
-    .reverse();
-
-  const unreadCount = relevantNotifications.length;
+  const handleOpenNotification = (notification) => {
+    markAsRead(notification.id);
+    setNotifOpen(false);
+    if (notification.link && onNavigate) {
+      onNavigate(notification.link);
+    }
+  };
 
   return (
     <header
@@ -39,20 +40,24 @@ export default function Navbar({ title = S.common.dashboard, onNavigate, onLogou
       </h2>
 
       <div className="flex items-center gap-4">
-        {/* البحث السريع مفيد بس للمدير (يدور بجداول كتير)، ما إله معنى للمعلم أو ولي الأمر حالياً */}
-        {user.roleType === "admin" && (
-          <div className="relative hidden sm:block">
-            <Search size={16} className="absolute top-1/2 -translate-y-1/2 right-3" style={{ color: "#A8B0AB" }} />
-            <input
-              type="text"
-              placeholder={S.sidebar.quickSearchPlaceholder}
-              className="rounded-xl py-2 pr-9 pl-3 text-sm outline-none w-56"
+        {user?.roles?.length > 1 && (
+          <label className="flex items-center gap-2 text-xs" style={{ color: "#5B655F" }}>
+            الدور الفعّال
+            <select
+              aria-label="الدور الفعال"
+              className="rounded-xl py-1.5 px-2 text-xs outline-none"
               style={{ border: "1px solid #E2DCCC", backgroundColor: "#FCFAF4", color: "#2F3A36" }}
-            />
-          </div>
+              value={user.activeRole}
+              onChange={(e) => switchRole(e.target.value).catch((err) => showError(err.message))}
+            >
+              {user.roles.map((role) => (
+                <option key={role} value={role}>{role}</option>
+              ))}
+            </select>
+          </label>
         )}
 
-        {/* الإشعارات -- مبنية على الرسائل الحقيقية غير المقروءة */}
+        {/* الإشعارات -- مبنية على جدول الإشعارات الحقيقي */}
         <div className="relative">
           <button
             onClick={() => { setNotifOpen((v) => !v); setMenuOpen(false); }}
@@ -75,31 +80,36 @@ export default function Navbar({ title = S.common.dashboard, onNavigate, onLogou
               className="absolute left-0 top-12 w-80 rounded-xl overflow-hidden z-50 shadow-lg"
               style={{ backgroundColor: "#FFFFFF", border: "1px solid #EDE7D9" }}
             >
-              <div className="px-4 py-3" style={{ borderBottom: "1px solid #F3EFE3" }}>
+              <div className="px-4 py-3 flex items-center justify-between" style={{ borderBottom: "1px solid #F3EFE3" }}>
                 <p className="text-sm font-bold" style={{ color: "#2F3A36" }}>{S.sidebar.notificationsTitle}</p>
+                {unreadCount > 0 && (
+                  <button
+                    onClick={markAllAsRead}
+                    className="text-xs font-medium"
+                    style={{ color: "#4C8577" }}
+                  >
+                    {S.sidebar.markAllRead}
+                  </button>
+                )}
               </div>
-              {relevantNotifications.length === 0 ? (
+              {list.length === 0 ? (
                 <p className="text-sm text-center py-6" style={{ color: "#A8B0AB" }}>{S.sidebar.noNotifications}</p>
               ) : (
                 <ul className="max-h-80 overflow-y-auto">
-                  {relevantNotifications.map((n) => {
-                    const child = childrenList.find((c) => c.id === n.childId);
-                    return (
-                      <li key={n.id} style={{ borderBottom: "1px solid #F3EFE3" }}>
-                        <button
-                          onClick={() => { markAsRead(n.id); setNotifOpen(false); onNavigate && onNavigate("messages"); }}
-                          className="w-full text-right px-4 py-3 text-sm"
-                        >
-                          <p style={{ color: "#2F3A36" }}>
-                            <span className="font-semibold">{n.fromName}</span>
-                            {child && <span style={{ color: "#7A8580" }}> — {child.name}</span>}
-                          </p>
-                          <p className="mt-0.5 truncate" style={{ color: "#4A5551" }}>{n.text}</p>
-                          <p className="text-xs mt-1" style={{ color: "#A8B0AB" }}>{n.date}</p>
-                        </button>
-                      </li>
-                    );
-                  })}
+                  {list.map((n) => (
+                    <li key={n.id} style={{ borderBottom: "1px solid #F3EFE3", backgroundColor: n.isRead ? "#FFFFFF" : "#FCFAF4" }}>
+                      <button
+                        onClick={() => handleOpenNotification(n)}
+                        className="w-full text-right px-4 py-3 text-sm"
+                      >
+                        <p className="font-semibold" style={{ color: "#2F3A36" }}>{n.title}</p>
+                        {n.body && (
+                          <p className="mt-0.5 truncate" style={{ color: "#4A5551" }}>{n.body}</p>
+                        )}
+                        <p className="text-xs mt-1" style={{ color: "#A8B0AB" }}>{formatNotificationDate(n.createdAt)}</p>
+                      </button>
+                    </li>
+                  ))}
                 </ul>
               )}
             </div>

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, useEffect } from "react";
 import {
   ArrowRight,
   Phone,
@@ -14,10 +14,13 @@ import {
 
 import DashboardLayout from "../../layouts/DashboardLayout";
 import NoteForm from "../notes/NoteForm";
+import HealthRecordModal from "../../components/HealthRecordModal";
+import { useNotes } from "../../context/NotesContext";
 import { useChildren } from "../../context/ChildrenContext";
 import { useUser } from "../../context/UserContext";
 import { useAttendance } from "../../context/AttendanceContext";
 import { strings as S } from "../../constants/strings";
+import { formatDate, formatMonthRange } from "../../utils/dates";
 
 const attendanceLabel = (status) => {
   if (status === "late") return S.attendance.latestStatusLate;
@@ -208,14 +211,19 @@ export default function ChildDetails({
 }) {
   const { childrenList, addChildNote } =
     useChildren();
+  const { getChildNotes, fetchNotes } = useNotes();
 
   const { user } = useUser();
-  const { records } = useAttendance();
+  const { records, fetchAbsenceDays } = useAttendance();
   const isSecretary = user?.roleType === "secretary";
+  const canEditHealth = ["admin", "secretary"].includes(user?.roleType);
+  const [healthOpen, setHealthOpen] = useState(false);
 
   const [tab, setTab] = useState("behavior");
   const [noteFormOpen, setNoteFormOpen] =
     useState(false);
+  const [absenceDays, setAbsenceDays] = useState([]);
+  const [absenceRange] = useState(() => formatMonthRange());
 
   // نجيب النسخة الحالية من الطفل من الـ Context
   // حتى أي ملاحظة تنضاف من صفحة الحصص تظهر هنا
@@ -223,6 +231,17 @@ export default function ChildDetails({
     childrenList.find(
       (item) => item.id === child?.id
     ) || child;
+
+  useEffect(() => {
+    if (!currentChild?.id) return;
+    let active = true;
+    fetchAbsenceDays(currentChild.id, absenceRange.from, absenceRange.to).then((days) => {
+      if (active) setAbsenceDays(days);
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentChild?.id, absenceRange.from, absenceRange.to, fetchAbsenceDays]);
 
   const attendance = useMemo(() => {
     if (!currentChild) return [];
@@ -276,25 +295,17 @@ export default function ChildDetails({
     );
   }
 
-  const notes = currentChild.notes || [];
+  const notes = getChildNotes(currentChild.id);
 
-  const handleAddNote = (formData) => {
-    const today =
-      new Date().toLocaleDateString("ar-EG", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      });
-
-    addChildNote(currentChild.id, {
-      author: user?.fullName || S.childDetails.noteAuthorFallback,
-      date: today,
-      type: formData.type,
-      text: formData.text,
-      source: "child-profile",
+  const handleAddNote = async (formData) => {
+    const response = await addChildNote(currentChild.id, {
+      receiverUserId: formData.receiverUserId,
+      type: formData.type, text: formData.text,
     });
-
-    setNoteFormOpen(false);
+    if (response.success) {
+      await fetchNotes();
+      setNoteFormOpen(false);
+    }
   };
 
   return (
@@ -439,7 +450,7 @@ export default function ChildDetails({
               <InfoRow
                 icon={Users}
                 label={S.childDetails.infoParentLabel}
-                value={currentChild.parent}
+                value={currentChild.parent?.name || ""}
               />
 
               <InfoRow
@@ -454,6 +465,16 @@ export default function ChildDetails({
                 value={currentChild.status}
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => setHealthOpen(true)}
+              className="mt-4 w-full flex items-center justify-center gap-2 rounded-xl py-2.5 text-xs font-semibold hover:opacity-90"
+              style={{ backgroundColor: "#FBEAE7", color: "#C25B4A", border: "1px solid #F3E2DE" }}
+            >
+              <Heart size={14} />
+              {canEditHealth ? "الملف الصحي (عرض وتعديل)" : "عرض الملف الصحي"}
+            </button>
 
             {currentChild.healthNotes && (
               <div
@@ -736,6 +757,85 @@ export default function ChildDetails({
                 </p>
               </div>
 
+              <div
+                className="rounded-2xl p-4 mb-4"
+                style={{
+                  backgroundColor: "#FFF9F7",
+                  border: "1px solid #F3E4E0",
+                }}
+              >
+                <div className="flex items-center justify-between gap-3 mb-3">
+                  <div>
+                    <p
+                      className="text-xs font-semibold"
+                      style={{ color: "#2F3A36" }}
+                    >
+                      {S.childDetails.absenceDaysTitle}
+                    </p>
+
+                    <p
+                      className="text-[11px] mt-0.5"
+                      style={{ color: "#A8B0AB" }}
+                    >
+                      {S.childDetails.absenceDaysSubtitle}
+                    </p>
+                  </div>
+
+                  <span
+                    className="text-xs font-bold px-2.5 py-1 rounded-full"
+                    style={{ backgroundColor: "#C25B4A18", color: "#C25B4A" }}
+                  >
+                    {S.childDetails.absenceDaysCount(absenceDays.length)}
+                  </span>
+                </div>
+
+                {absenceDays.length === 0 && (
+                  <p
+                    className="text-xs text-center py-2"
+                    style={{ color: "#A8B0AB" }}
+                  >
+                    {S.childDetails.absenceDaysEmpty}
+                  </p>
+                )}
+
+                <div className="space-y-1.5">
+                  {absenceDays.map((day) => (
+                    <div
+                      key={`${day.childId}-${day.date}`}
+                      className="flex items-center justify-between rounded-xl px-3 py-2"
+                      style={{
+                        backgroundColor: "#FFFFFF",
+                        border: "1px solid #F3E4E0",
+                      }}
+                    >
+                      <span
+                        className="text-xs font-medium"
+                        style={{ color: "#4A5551" }}
+                      >
+                        {formatDate(day.date)}
+                      </span>
+
+                      <span
+                        className="text-[11px] font-semibold px-2 py-0.5 rounded-full"
+                        style={{
+                          backgroundColor: "#FBECEA",
+                          color: "#C25B4A",
+                        }}
+                      >
+                        {attendanceLabel(day.status)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <p
+                  className="text-[10px] mt-3"
+                  style={{ color: "#A8B0AB" }}
+                >
+                  {S.childDetails.absenceDaysSource}
+                </p>
+              </div>
+
               <div className="space-y-2">
                 {attendance.length === 0 && (
                   <p
@@ -745,7 +845,6 @@ export default function ChildDetails({
                     {S.attendance.noRecordMessage}
                   </p>
                 )}
-
                 {attendance.map((item) => {
                   const isPresent = item.present;
 
@@ -825,15 +924,18 @@ export default function ChildDetails({
 
       {noteFormOpen && (
         <NoteForm
-          initialData={{
-            childName: currentChild.name,
-            type: S.childDetails.noteDefaultType,
-            text: "",
-          }}
+          initialChildName={currentChild.name}
           onClose={() =>
             setNoteFormOpen(false)
           }
           onSave={handleAddNote}
+        />
+      )}
+      {healthOpen && (
+        <HealthRecordModal
+          child={currentChild}
+          editable={canEditHealth}
+          onClose={() => setHealthOpen(false)}
         />
       )}
     </DashboardLayout>

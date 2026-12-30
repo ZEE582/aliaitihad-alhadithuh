@@ -166,23 +166,9 @@ export default function NotesList({
   // الصلاحيات
   // ==========================================
 
-  const canAdd =
-    user?.roleType === "admin" ||
-    user?.roleType === "teacher";
+  const canAdd = !!user?.roleType;
 
-  const canManageNote = (note) => {
-    // المديرة تستطيع إدارة جميع الملاحظات
-    if (user?.roleType === "admin") {
-      return true;
-    }
-
-    // المعلمة تستطيع تعديل/حذف ملاحظاتها التي أرسلتها
-    if (user?.roleType === "teacher") {
-      return note.senderId === user.id;
-    }
-
-    return false;
-  };
+  const canManageNote = () => false;
 
   // ==========================================
   // الإحصائيات
@@ -218,23 +204,25 @@ export default function NotesList({
   // حفظ الملاحظة
   // ==========================================
 
-  const handleSave = (formData) => {
+  const handleSave = async (formData) => {
     if (editingNote) {
       if (!canManageNote(editingNote)) {
         return;
       }
 
-      updateNote(
+      const result = await updateNote(
         editingNote.id,
         formData
       );
+      if (result.error) return;
     } else {
-      addNote(
+      const result = await addNote(
         formData,
         user?.fullName ||
         user?.username ||
         S.notes.defaultUserName
       );
+      if (result.error) return;
     }
 
     setFormOpen(false);

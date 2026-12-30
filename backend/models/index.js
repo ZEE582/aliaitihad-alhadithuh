@@ -19,6 +19,8 @@ const ClassRoom_ClassSession = require('./ClassRoom_ClassSession');
 const Child_Guardian = require('./Child_Guardian');
 const Child_Health_Medicine = require('./Child_Health_Medicine');
 const RegistrationRequest = require('./RegistrationRequest');
+const Setting = require('./Setting');
+const Notification = require('./Notification');
 
 // ---- Persons hierarchy (supertype: child & teacher, "is a") ----
 Person.hasOne(Child, { foreignKey: 'PersonID', as: 'childProfile' });
@@ -132,6 +134,10 @@ Child.hasMany(Report, { foreignKey: 'childId', as: 'reports' });
 ClassRoom.hasMany(Report, { foreignKey: 'classId', as: 'reports' });
 User.hasMany(Report, { foreignKey: 'generatedBy', as: 'generatedReports' });
 
+// ---- Notifications (recipient -> Users) ----
+Notification.belongsTo(User, { foreignKey: 'userId', as: 'user' });
+User.hasMany(Notification, { foreignKey: 'userId', as: 'notifications' });
+
 module.exports = {
   sequelize,
   User,
@@ -154,5 +160,7 @@ module.exports = {
   ClassRoom_ClassSession,
   Child_Guardian,
   Child_Health_Medicine,
-  RegistrationRequest
+  RegistrationRequest,
+  Setting,
+  Notification
 };

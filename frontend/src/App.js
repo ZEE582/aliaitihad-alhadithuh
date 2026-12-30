@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, Fragment } from "react";
 import LoginPage from "./login";
 import ToastContainer from "./components/Toast";
 import ErrorBoundary from "./components/ErrorBoundary";
@@ -27,8 +27,7 @@ import ProfilePage from "./pages/profile/ProfilePage";
 import SettingsPage from "./pages/settings/SettingsPage";
 
 import MessagesPage from "./pages/messages/MessagesPage";
-
-import TeacherRating from "./pages/Rating/TeacherRating";
+import AdminMessagesPage from "./pages/messages/AdminMessagesPage";
 
 import RegistrationRequestsPage from "./pages/registration-requests/RegistrationRequestsPage";
 
@@ -39,27 +38,17 @@ import { ParentsProvider } from "./context/ParentsContext";
 import { TeachersProvider } from "./context/TeachersContext";
 import { ClassesProvider } from "./context/ClassesContext";
 import { MessagesProvider } from "./context/MessagesContext";
+import { NotificationsProvider } from "./context/NotificationsContext";
 import { AttendanceProvider } from "./context/AttendanceContext";
 import { NotesProvider } from "./context/NotesContext";
-import { TeacherRatingsProvider } from "./context/TeacherRatingsContext";
 import { RegistrationRequestsProvider } from "./context/RegistrationRequestsContext";
 import { SubjectsProvider } from "./context/SubjectsContext";
 import { SessionsProvider } from "./context/SessionsContext";
 import { UserProvider, useUser } from "./context/UserContext";
-
-const SECRETARY_PAGES = [
-  "dashboard",
-  "registration-requests",
-  "children",
-  "teachers",
-  "attendance",
-  "reports",
-  "classes",
-  "subjects",
-  "sessions",
-  "profile",
-  "settings",
-];
+import { ShieldAlert } from "lucide-react";
+import { strings as S } from "./constants/strings";
+import { canOpen } from "./rebuild/permissions";
+import { AcademicPage, TeacherAttendancePage, AuditPage } from "./rebuild/ManagementPages";
 
 // ==========================================
 // محتوى التطبيق بعد تسجيل الدخول
@@ -68,25 +57,20 @@ const SECRETARY_PAGES = [
 function AppContent() {
   const { user, logout } = useUser();
 
-  const getDefaultPage = () => {
-    return user.roleType === "parent"
-      ? "children"
-      : "dashboard";
-  };
+  const getDefaultPage = () => (user.roleType === "parent" ? "children" : "dashboard");
 
   const [activePage, setActivePage] = useState(getDefaultPage());
   const [selectedChild, setSelectedChild] = useState(null);
 
   useEffect(() => {
-    if (
-      user.roleType === "secretary" &&
-      !SECRETARY_PAGES.includes(activePage)
-    ) {
-      setActivePage("dashboard");
+    if (!canOpen(user.roleType, activePage)) {
+      setSelectedChild(null);
+      setActivePage(user.roleType === "parent" ? "children" : "dashboard");
     }
   }, [user.roleType, activePage]);
 
   const handleNavigate = (pageKey) => {
+    if (!canOpen(user.roleType, pageKey)) return;
     setSelectedChild(null);
     setActivePage(pageKey);
   };
@@ -281,6 +265,19 @@ function AppContent() {
   }
 
   // ==========================================
+  // Admin Messages (teacher / admin / secretary)
+  // ==========================================
+
+  if (activePage === "admin-messages") {
+    return (
+      <AdminMessagesPage
+        onNavigate={handleNavigate}
+        onLogout={logout}
+      />
+    );
+  }
+
+  // ==========================================
   // Registration Requests
   // ==========================================
 
@@ -300,19 +297,6 @@ function AppContent() {
   if (activePage === "reports") {
     return (
       <ReportsPage
-        onNavigate={handleNavigate}
-        onLogout={logout}
-      />
-    );
-  }
-
-  // ==========================================
-  // Teacher Rating
-  // ==========================================
-
-  if (activePage === "rate-teacher") {
-    return (
-      <TeacherRating
         onNavigate={handleNavigate}
         onLogout={logout}
       />
@@ -345,6 +329,16 @@ function AppContent() {
     );
   }
 
+  if (activePage === "academic") {
+    return <AcademicPage onNavigate={handleNavigate} onLogout={logout} />;
+  }
+  if (activePage === "teacher-attendance") {
+    return <TeacherAttendancePage onNavigate={handleNavigate} onLogout={logout} />;
+  }
+  if (activePage === "audit") {
+    return <AuditPage onNavigate={handleNavigate} onLogout={logout} />;
+  }
+
   // ==========================================
   // Coming Soon
   // ==========================================
@@ -364,49 +358,94 @@ function AppContent() {
 
 function AppGate() {
   const { user } = useUser();
+  const [forcedModalOpen, setForcedModalOpen] = useState(false);
+
+  const mustChangePassword = !!user?.mustChangePassword;
+
+  useEffect(() => {
+    setForcedModalOpen(mustChangePassword);
+  }, [mustChangePassword]);
 
   // ==========================================
   // إذا لم يسجل الدخول
   // ==========================================
 
   if (!user) {
-    return <LoginPage />;
+    return (
+      <RegistrationRequestsProvider>
+        <LoginPage />
+      </RegistrationRequestsProvider>
+    );
   }
 
   // ==========================================
-  // إجبار تغيير كلمة المرور المؤقتة
+  // وضع الإجبار: لا تُشغَّل سياقات البيانات إطلاقاً
   // ==========================================
 
-  if (user.mustChangePassword) {
-    return <ChangePasswordModal />;
+  if (mustChangePassword) {
+    return (
+      <>
+        {forcedModalOpen && (
+          <ChangePasswordModal onClose={() => setForcedModalOpen(false)} />
+        )}
+        <div
+          dir="rtl"
+          className="fixed bottom-4 right-4 left-4 z-40 mx-auto max-w-xl rounded-2xl shadow-lg p-4 flex items-center gap-3"
+          style={{ backgroundColor: "#FFF7E6", border: "1px solid #F0D9A6" }}
+        >
+          <ShieldAlert size={20} style={{ color: "#B7791F" }} />
+          <div className="flex-1 min-w-0">
+            <p className="text-sm font-bold" style={{ color: "#7A5B12" }}>
+              {S.changePassword.forcedBannerTitle}
+            </p>
+            <p className="text-xs mt-0.5 leading-relaxed" style={{ color: "#94733A" }}>
+              {S.changePassword.forcedBannerMessage}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setForcedModalOpen(true)}
+            className="shrink-0 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            style={{ backgroundColor: "#4C8577" }}
+          >
+            {S.changePassword.forcedBannerAction}
+          </button>
+        </div>
+      </>
+    );
   }
 
   // ==========================================
-  // بعد تسجيل الدخول
+  // بعد تسجيل الدخول وإتمام تغيير كلمة المرور
   // ==========================================
 
+  // إعادة تركيب سياقات البيانات عند تبديل الدور أو الحساب لمنع بقايا بيانات دور سابق
   return (
-    <ChildrenProvider>
-      <ParentsProvider>
-        <TeachersProvider>
-          <ClassesProvider>
-            <MessagesProvider>
-              <AttendanceProvider>
-                <NotesProvider>
-                  <TeacherRatingsProvider>
-                    <SubjectsProvider>
-                      <SessionsProvider>
-                        <AppContent />
-                      </SessionsProvider>
-                    </SubjectsProvider>
-                  </TeacherRatingsProvider>
-                </NotesProvider>
-              </AttendanceProvider>
-            </MessagesProvider>
-          </ClassesProvider>
-        </TeachersProvider>
-      </ParentsProvider>
-    </ChildrenProvider>
+    <Fragment key={`${user.id}:${user.activeRole}`}>
+      <RegistrationRequestsProvider>
+        <ChildrenProvider>
+          <ParentsProvider>
+            <TeachersProvider>
+              <ClassesProvider>
+                <MessagesProvider>
+                  <AttendanceProvider>
+                    <NotesProvider>
+                      <SubjectsProvider>
+                        <SessionsProvider>
+                          <NotificationsProvider>
+                            <AppContent />
+                          </NotificationsProvider>
+                        </SessionsProvider>
+                      </SubjectsProvider>
+                    </NotesProvider>
+                  </AttendanceProvider>
+                </MessagesProvider>
+              </ClassesProvider>
+            </TeachersProvider>
+          </ParentsProvider>
+        </ChildrenProvider>
+      </RegistrationRequestsProvider>
+    </Fragment>
   );
 }
 
@@ -419,9 +458,7 @@ function App() {
     <ErrorBoundary>
       <ToastProvider>
         <UserProvider>
-          <RegistrationRequestsProvider>
-            <AppGate />
-          </RegistrationRequestsProvider>
+          <AppGate />
         </UserProvider>
         <ToastContainer />
       </ToastProvider>

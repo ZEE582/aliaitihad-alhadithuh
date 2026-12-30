@@ -16,11 +16,17 @@ frontend/build/
 
 # misc
 .DS_Store
-.env
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.rebuild.example
+**/*.sqlite
+**/*.sqlite-*
+**/*.db
+**/*.db-*
+**/*.pem
+**/*.key
+**/*password*.txt
 backend/database.sqlite
 frontend/database.sqlite
 database.sqlite
@@ -30,5 +36,5 @@ yarn-debug.log*
 yarn-error.log*
 
 backend/uploads/
-
-backend/uploads/
+backend/data/
+backend/.env.rebuild

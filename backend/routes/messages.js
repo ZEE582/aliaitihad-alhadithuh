@@ -1,6 +1,7 @@
 const express = require('express');
 const { Message, User, Child, Guardian, Child_Guardian, Teacher, Section } = require('../models');
 const { auth } = require('../middleware/auth');
+const notificationService = require('../services/NotificationService');
 const { Op } = require('sequelize');
 
 const router = express.Router();
@@ -129,6 +130,10 @@ async function resolveMessageReceiver(sender, { receiverId, childId }) {
     if (!allowed) return { error: 403, message: 'Not authorized' };
   }
 
+  if (sender.roleType === 'teacher' && receiver.roleType === 'teacher') {
+    return { error: 403, message: 'Not authorized' };
+  }
+
   return { receiver };
 }
 
@@ -210,6 +215,30 @@ router.get('/inbox', auth, async (req, res) => {
   }
 });
 
+// Get administrative contacts for the current user
+router.get('/contacts', auth, async (req, res) => {
+  try {
+    let roles = null;
+    if (req.user.roleType === 'teacher') {
+      roles = ['admin', 'secretary'];
+    } else if (req.user.roleType === 'admin' || req.user.roleType === 'secretary') {
+      roles = ['teacher'];
+    } else {
+      return res.json([]);
+    }
+
+    const contacts = await User.findAll({
+      where: { roleType: { [Op.in]: roles }, id: { [Op.ne]: req.user.id } },
+      attributes: ['id', 'fullName', 'roleType', 'avatar'],
+      order: [['fullName', 'ASC']]
+    });
+
+    res.json(contacts);
+  } catch (error) {
+    res.status(500).json({ message: 'Server error' });
+  }
+});
+
 // Get message by ID
 router.get('/:id', auth, async (req, res) => {
   try {
@@ -270,12 +299,21 @@ router.post('/', auth, async (req, res) => {
       return res.status(resolved.error).json({ message: resolved.message });
     }
 
+    const isAdminThread = childId == null;
+
     const message = await Message.create({
       senderId: req.user.id,
       receiverId: resolved.receiver.id,
-      subject,
+      subject: isAdminThread ? 'admin-message' : subject,
       content,
       replyTo
+    });
+
+    await notificationService.create(resolved.receiver.id, {
+      type: 'message',
+      title: 'رسالة جديدة',
+      body: `${req.user.fullName}: ${String(content).trim().slice(0, 120)}`,
+      link: isAdminThread ? 'admin-messages' : 'messages'
     });
 
     const newMessage = await Message.findByPk(message.id, {

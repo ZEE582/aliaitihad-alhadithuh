@@ -10,7 +10,7 @@ import { strings as S } from "../../constants/strings";
 export default function SessionsList({ onNavigate, onLogout }) {
   const { sessionsList, addSession, updateSession, deleteSession } = useSessions();
   const { user } = useUser();
-  const canWrite = user?.roleType === "admin";
+  const canWrite = ["admin", "secretary"].includes(user?.roleType);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editingSession, setEditingSession] = useState(null);
@@ -47,7 +47,8 @@ export default function SessionsList({ onNavigate, onLogout }) {
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await deleteSession(deleteTarget);
+      const result = await deleteSession(deleteTarget);
+      if (result.error) return;
     }
     setDeleteTarget(null);
   };
@@ -105,6 +106,7 @@ export default function SessionsList({ onNavigate, onLogout }) {
             )}
           </div>
         </div>
+
 
         {days.length > 1 && (
           <div className="flex flex-wrap items-center gap-2 mb-5">
@@ -185,7 +187,7 @@ export default function SessionsList({ onNavigate, onLogout }) {
               <div className="mt-3 space-y-2">
                 <div className="flex items-center gap-2 text-xs" style={{ color: "#4A5551" }}>
                   <CalendarClock size={13} style={{ color: "#A8B0AB" }} />
-                  <span>{`${s.day} · ${s.date}`}</span>
+                  <span>{s.day}</span>
                 </div>
 
                 {s.period && (

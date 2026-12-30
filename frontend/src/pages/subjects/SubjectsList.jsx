@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   Search,
   Plus,
-  Pencil,
   Trash2,
   BookOpen,
   Layers3,
@@ -17,7 +16,7 @@ import { strings as S } from "../../constants/strings";
 export default function SubjectsList({ onNavigate, onLogout }) {
   const { subjectsList, addSubject, updateSubject, deleteSubject } = useSubjects();
   const { user } = useUser();
-  const canWrite = user?.roleType === "admin";
+  const canWrite = ["admin", "secretary"].includes(user?.roleType);
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [search, setSearch] = useState("");
@@ -35,11 +34,6 @@ export default function SubjectsList({ onNavigate, onLogout }) {
     setFormOpen(true);
   };
 
-  const handleEditClick = (subject) => {
-    setEditingSubject(subject);
-    setFormOpen(true);
-  };
-
   const handleSave = async (formData) => {
     const result = editingSubject
       ? await updateSubject(editingSubject.id, formData)
@@ -53,7 +47,8 @@ export default function SubjectsList({ onNavigate, onLogout }) {
 
   const confirmDelete = async () => {
     if (deleteTarget) {
-      await deleteSubject(deleteTarget);
+      const result = await deleteSubject(deleteTarget);
+      if (result.error) return;
     }
     setDeleteTarget(null);
   };
@@ -150,14 +145,17 @@ export default function SubjectsList({ onNavigate, onLogout }) {
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-          {filtered.map((s) => (
+          {filtered.map((s) => {
+            const archived = s.status === "Inactive";
+            return (
             <div
               key={s.id}
               className="rounded-2xl p-5 transition-all hover:-translate-y-0.5"
               style={{
-                backgroundColor: "#FFFFFF",
+                backgroundColor: archived ? "#F7F5EF" : "#FFFFFF",
                 border: "1px solid #EDE7D9",
                 boxShadow: "0 6px 20px rgba(47,58,54,0.04)",
+                opacity: archived ? 0.72 : 1,
               }}
             >
               <div className="flex items-start justify-between gap-3">
@@ -168,17 +166,10 @@ export default function SubjectsList({ onNavigate, onLogout }) {
                   <BookOpen size={21} style={{ color: "#4C8577" }} />
                 </div>
 
-                {canWrite && (
-                  <div className="flex items-center gap-1">
-                    <button
-                      type="button"
-                      onClick={() => handleEditClick(s)}
-                      className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-[#F4F8F7]"
-                      style={{ color: "#4C8577" }}
-                    >
-                      <Pencil size={15} />
-                    </button>
-
+                <div className="flex items-center gap-1">
+                  {archived && <span className="text-[11px] rounded-full px-2 py-1"
+                    style={{ backgroundColor: "#EDE7D9", color: "#7A8580" }}>مؤرشف</span>}
+                  {canWrite && !archived && (
                     <button
                       type="button"
                       onClick={() => setDeleteTarget(s.id)}
@@ -187,8 +178,8 @@ export default function SubjectsList({ onNavigate, onLogout }) {
                     >
                       <Trash2 size={15} />
                     </button>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
 
               <div className="mt-5">
@@ -213,7 +204,8 @@ export default function SubjectsList({ onNavigate, onLogout }) {
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
 
           {filtered.length === 0 && (
             <div

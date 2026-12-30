@@ -13,12 +13,13 @@ import {
   Settings,
   LogOut,
   MessageSquare,
-  Star,
   ClipboardList,
   UserCog,
+  MessageCircle,
 } from "lucide-react";
 
 import { useUser } from "../context/UserContext";
+import { canOpen } from "../rebuild/permissions";
 
 // ======================================================
 // Navigation حسب الدور
@@ -97,6 +98,12 @@ const NAV_BY_ROLE = {
     },
 
     {
+      key: "admin-messages",
+      label: S.common.adminMessages,
+      icon: MessageCircle,
+    },
+
+    {
       key: "registration-requests",
       label: S.common.registrationRequests,
       icon: ClipboardList,
@@ -133,6 +140,18 @@ const NAV_BY_ROLE = {
     },
 
     {
+      key: "classes",
+      label: S.common.classes,
+      icon: BookOpen,
+    },
+
+    {
+      key: "subjects",
+      label: S.common.subjects,
+      icon: BookOpen,
+    },
+
+    {
       key: "notes",
       label: S.common.notes,
       icon: StickyNote,
@@ -148,6 +167,18 @@ const NAV_BY_ROLE = {
       key: "messages",
       label: S.common.messages,
       icon: MessageSquare,
+    },
+
+    {
+      key: "admin-messages",
+      label: S.common.adminMessages,
+      icon: MessageCircle,
+    },
+
+    {
+      key: "reports",
+      label: S.common.reports,
+      icon: FileBarChart,
     },
   ],
 
@@ -175,15 +206,39 @@ const NAV_BY_ROLE = {
     },
 
     {
+      key: "parents",
+      label: S.common.parents,
+      icon: Users,
+    },
+
+    {
       key: "teachers",
       label: S.common.teachers,
       icon: GraduationCap,
     },
 
     {
+      key: "users",
+      label: S.common.users,
+      icon: UserCog,
+    },
+
+    {
       key: "attendance",
       label: S.common.attendance,
       icon: ClipboardCheck,
+    },
+
+    {
+      key: "notes",
+      label: S.common.notes,
+      icon: StickyNote,
+    },
+
+    {
+      key: "messages",
+      label: S.common.messages,
+      icon: MessageSquare,
     },
 
     {
@@ -208,6 +263,12 @@ const NAV_BY_ROLE = {
       key: "sessions",
       label: S.common.sessions,
       icon: CalendarClock,
+    },
+
+    {
+      key: "admin-messages",
+      label: S.common.adminMessages,
+      icon: MessageCircle,
     },
   ],
 
@@ -241,9 +302,15 @@ const NAV_BY_ROLE = {
     },
 
     {
-      key: "rate-teacher",
-      label: S.sidebar.rateTeacher,
-      icon: Star,
+      key: "admin-messages",
+      label: S.common.adminMessages,
+      icon: MessageCircle,
+    },
+
+    {
+      key: "reports",
+      label: S.common.reports,
+      icon: FileBarChart,
     },
   ],
 };
@@ -277,7 +344,15 @@ export default function Sidebar({
 }) {
   const { user } = useUser();
 
-  const navItems = NAV_BY_ROLE[user?.roleType] || [];
+  const existing = NAV_BY_ROLE[user?.roleType] || [];
+  const additions = [
+    { key: "academic", label: "السنة والتقويم", icon: CalendarClock },
+    { key: "teacher-attendance", label: "حضور المعلمات", icon: ClipboardCheck },
+    { key: "audit", label: "سجل العمليات", icon: ClipboardList },
+  ];
+  const navItems = [...existing, ...additions.filter((item) => !existing.some((old) => old.key === item.key))]
+    .filter((item) => canOpen(user?.roleType, item.key));
+  const visibleBottom = bottomItems.filter((item) => canOpen(user?.roleType, item.key));
 
   // ======================================================
   // Render Navigation Item
@@ -412,7 +487,7 @@ export default function Sidebar({
             "1px solid #EDE7D9",
         }}
       >
-        {bottomItems.map(
+        {visibleBottom.map(
           renderItem
         )}
 

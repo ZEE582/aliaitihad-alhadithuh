@@ -13,6 +13,7 @@ import { useUser } from "../../context/UserContext";
 import { useToast } from "../../context/ToastContext";
 
 import { strings as S } from "../../constants/strings";
+import { formatJoinDate } from "../../utils/dates";
 
 const ROLE_LABELS = {
   admin: S.login.roleAdmin,
@@ -243,7 +244,9 @@ export default function ProfilePage({ onNavigate, onLogout }) {
                           className="text-sm font-medium"
                           style={{ color: "#2F3A36" }}
                         >
-                          {S.profile.memberSince(user.joinDate)}
+                          {S.profile.memberSince(
+                            formatJoinDate(user.joinDate || user.createdAt)
+                          )}
                         </p>
                       </div>
                     </div>
@@ -354,14 +357,21 @@ export default function ProfilePage({ onNavigate, onLogout }) {
                           value={form.email}
                           onChange={handleChange("email")}
                           dir="ltr"
+                          disabled={user?.roleType !== "admin"}
                           className="w-full rounded-xl py-3 px-3 pl-10 text-sm outline-none"
                           style={{
                             border: "1px solid #E2DCCC",
-                            backgroundColor: "#FFFFFF",
-                            color: "#2F3A36",
+                            backgroundColor: user?.roleType === "admin" ? "#FFFFFF" : "#FCFAF4",
+                            color: user?.roleType === "admin" ? "#2F3A36" : "#4A5551",
                           }}
                         />
                       </div>
+
+                      {user?.roleType !== "admin" && (
+                        <p className="text-xs mt-0.5" style={{ color: "#4A5551" }}>
+                          {S.profile.emailReadonlyNote}
+                        </p>
+                      )}
                     </div>
 
                     {/* Phone */}
@@ -384,6 +394,7 @@ export default function ProfilePage({ onNavigate, onLogout }) {
                           type="tel"
                           value={form.phone}
                           onChange={handleChange("phone")}
+                          lang="en-GB"
                           dir="ltr"
                           className="w-full rounded-xl py-3 px-3 pl-10 text-sm outline-none"
                           style={{

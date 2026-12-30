@@ -4,7 +4,6 @@ import {
   UserRound,
   Phone,
   Mail,
-  Users,
 } from "lucide-react";
 
 import { strings as S } from "../../constants/strings";
@@ -16,7 +15,11 @@ export default function ParentForm({ initialData = null, onClose, onSave }) {
     name: initialData?.name || "",
     phone: initialData?.phone || "",
     email: initialData?.email || "",
-    childrenNames: initialData?.childrenNames || "",
+    nationalId: initialData?.nationalId || "",
+    emergencyPhone: initialData?.emergencyPhone || "",
+    workPhone: initialData?.workPhone || "",
+    job: initialData?.job || "",
+    workplace: initialData?.workplace || "",
   });
 
   const handleChange = (field) => (e) => {
@@ -140,19 +143,47 @@ export default function ParentForm({ initialData = null, onClose, onSave }) {
                     {form.phone || S.parentForm.previewPhoneFallback}
                   </span>
 
-                  <span
-                    className="text-xs flex items-center gap-1"
-                    style={{ color: "#7A8580" }}
-                  >
-                    <Users size={12} />
-                    {form.childrenNames || S.parentForm.previewChildrenFallback}
-                  </span>
                 </div>
               </div>
             </div>
           </div>
 
           <div className="space-y-4">
+            {!isEdit ? (
+              <>
+                <label className="block text-sm font-semibold">رقم هوية ولي الأمر *
+                  <input required inputMode="numeric" value={form.nationalId} onChange={handleChange("nationalId")}
+                    className="block w-full border rounded-xl p-3 mt-1" />
+                </label>
+                <p className="text-xs text-[#7A8580]">يجب التحقق من هوية ولي الأمر قبل حفظ الربط.</p>
+              </>
+            ) : (
+              <div className="rounded-xl p-3 text-xs" style={{ backgroundColor: "#FCFAF4", border: "1px solid #EDE7D9", color: "#7A8580" }}>
+                رقم الهوية ({form.nationalId || "—"}) والبريد الإلكتروني والحساب محمية ولا يمكن تعديلها من هذا النموذج.
+              </div>
+            )}
+            <label className="block text-sm font-semibold">هاتف الطوارئ *
+              <input required type="tel" dir="ltr" value={form.emergencyPhone} onChange={handleChange("emergencyPhone")}
+                className="block w-full rounded-xl p-3 mt-1 text-sm outline-none"
+                style={{ border: "1px solid #E2DCCC", backgroundColor: "#FCFAF4", color: "#2F3A36" }} />
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <label className="block text-sm font-semibold">هاتف العمل
+                <input type="tel" dir="ltr" value={form.workPhone} onChange={handleChange("workPhone")}
+                  className="block w-full rounded-xl p-3 mt-1 text-sm outline-none"
+                  style={{ border: "1px solid #E2DCCC", backgroundColor: "#FCFAF4", color: "#2F3A36" }} />
+              </label>
+              <label className="block text-sm font-semibold">الوظيفة
+                <input type="text" value={form.job} onChange={handleChange("job")}
+                  className="block w-full rounded-xl p-3 mt-1 text-sm outline-none"
+                  style={{ border: "1px solid #E2DCCC", backgroundColor: "#FCFAF4", color: "#2F3A36" }} />
+              </label>
+            </div>
+            <label className="block text-sm font-semibold">مكان العمل
+              <input type="text" value={form.workplace} onChange={handleChange("workplace")}
+                className="block w-full rounded-xl p-3 mt-1 text-sm outline-none"
+                style={{ border: "1px solid #E2DCCC", backgroundColor: "#FCFAF4", color: "#2F3A36" }} />
+            </label>
             {/* Name */}
             <div>
               <label
@@ -206,6 +237,7 @@ export default function ParentForm({ initialData = null, onClose, onSave }) {
                   value={form.phone}
                   onChange={handleChange("phone")}
                   required
+                  lang="en-GB"
                   dir="ltr"
                   placeholder="059XXXXXXX"
                   className="w-full rounded-xl py-3 pr-10 pl-3 text-sm outline-none"
@@ -218,69 +250,41 @@ export default function ParentForm({ initialData = null, onClose, onSave }) {
               </div>
             </div>
 
-            {/* Email */}
-            <div>
-              <label
-                className="block text-sm font-semibold mb-1.5"
-                style={{ color: "#2F3A36" }}
-              >
-                {S.parentForm.labelEmail}
-              </label>
+            {/* Email (create only — protected on edit) */}
+            {!isEdit && (
+              <div>
+                <label
+                  className="block text-sm font-semibold mb-1.5"
+                  style={{ color: "#2F3A36" }}
+                >
+                  {S.parentForm.labelEmail}
+                </label>
 
-              <div className="relative">
-                <Mail
-                  size={16}
-                  className="absolute top-1/2 -translate-y-1/2 right-3"
-                  style={{ color: "#A8B0AB" }}
-                />
+                <div className="relative">
+                  <Mail
+                    size={16}
+                    className="absolute top-1/2 -translate-y-1/2 right-3"
+                    style={{ color: "#A8B0AB" }}
+                  />
 
-                <input
-                  type="email"
-                  value={form.email}
-                  onChange={handleChange("email")}
-                  dir="ltr"
-                  placeholder="example@email.com"
-                  className="w-full rounded-xl py-3 pr-10 pl-3 text-sm outline-none"
-                  style={{
-                    border: "1px solid #E2DCCC",
-                    backgroundColor: "#FCFAF4",
-                    color: "#2F3A36",
-                  }}
-                />
+                  <input
+                    type="email"
+                    required
+                    value={form.email}
+                    onChange={handleChange("email")}
+                    dir="ltr"
+                    placeholder="example@email.com"
+                    className="w-full rounded-xl py-3 pr-10 pl-3 text-sm outline-none"
+                    style={{
+                      border: "1px solid #E2DCCC",
+                      backgroundColor: "#FCFAF4",
+                      color: "#2F3A36",
+                    }}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
-            {/* Children */}
-            <div>
-              <label
-                className="block text-sm font-semibold mb-1.5"
-                style={{ color: "#2F3A36" }}
-              >
-                {S.parentForm.labelChildren}
-              </label>
-
-              <div className="relative">
-                <Users
-                  size={16}
-                  className="absolute top-1/2 -translate-y-1/2 right-3"
-                  style={{ color: "#A8B0AB" }}
-                />
-
-                <input
-                  type="text"
-                  value={form.childrenNames}
-                  onChange={handleChange("childrenNames")}
-                  required
-                  placeholder={S.parentForm.childrenPlaceholder}
-                  className="w-full rounded-xl py-3 pr-10 pl-3 text-sm outline-none"
-                  style={{
-                    border: "1px solid #E2DCCC",
-                    backgroundColor: "#FCFAF4",
-                    color: "#2F3A36",
-                  }}
-                />
-              </div>
-            </div>
           </div>
 
           {/* Buttons */}
